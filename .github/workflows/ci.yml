@@ -10,6 +10,29 @@ jobs:
   api:
     name: API (Go test & lint)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: tandem
+          POSTGRES_PASSWORD: tandem_dev_password
+          POSTGRES_DB: tandem_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tandem -d tandem_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: services/api
@@ -22,6 +45,9 @@ jobs:
           cache-dependency-path: services/api/go.sum
 
       - name: Run tests
+        env:
+          TEST_DATABASE_URL: postgres://tandem:tandem_dev_password@localhost:5432/tandem_test?sslmode=disable
+          TEST_REDIS_URL: redis://localhost:6379/1
         run: go test -race -v ./...
 
       - name: Run golangci-lint

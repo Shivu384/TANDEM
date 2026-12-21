@@ -1,0 +1,15 @@
+DROP TABLE IF EXISTS activity;
+DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS comments;
+DROP TABLE IF EXISTS comment_threads;
+DROP TABLE IF EXISTS doc_versions;
+DROP TABLE IF EXISTS doc_snapshots;
+DROP TABLE IF EXISTS doc_updates;
+DROP TABLE IF EXISTS share_links;
+DROP TABLE IF EXISTS favorites;
+DROP TABLE IF EXISTS documents;
+DROP TABLE IF EXISTS invites;
+DROP TABLE IF EXISTS workspace_members;
+DROP TABLE IF EXISTS workspaces;
+DROP TABLE IF EXISTS refresh_tokens;
+DROP TABLE IF EXISTS users;

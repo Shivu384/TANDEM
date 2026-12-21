@@ -1,48 +1,208 @@
 package server
 
 import (
-	"encoding/json"
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/Shivu384/TANDEM/services/api/internal/auth"
+	"github.com/Shivu384/TANDEM/services/api/internal/config"
+	"github.com/Shivu384/TANDEM/services/api/internal/db"
+	"github.com/Shivu384/TANDEM/services/api/internal/httpx"
+	mw "github.com/Shivu384/TANDEM/services/api/internal/middleware"
+	"github.com/Shivu384/TANDEM/services/api/internal/rbac"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
-// NewRouter constructs the HTTP router for the Tandem API service.
-func NewRouter(logger *slog.Logger) http.Handler {
+// Server wires HTTP routes to database, Redis, auth, and RBAC dependencies.
+type Server struct {
+	cfg     *config.Config
+	logger  *slog.Logger
+	pool    *pgxpool.Pool
+	queries *db.Queries
+	redis   *redis.Client
+	authRdb *auth.RedisStore
+	tokens  *auth.TokenManager
+}
+
+// New constructs a Server instance.
+func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool, rdb *redis.Client) *Server {
+	var q *db.Queries
+	if pool != nil {
+		q = db.New(pool)
+	}
+	var authRdb *auth.RedisStore
+	if rdb != nil {
+		authRdb = auth.NewRedisStore(rdb)
+	}
+	return &Server{
+		cfg:     cfg,
+		logger:  logger,
+		pool:    pool,
+		queries: q,
+		redis:   rdb,
+		authRdb: authRdb,
+		tokens:  auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL),
+	}
+}
+
+// Router returns the configured chi HTTP handler.
+func (s *Server) Router() http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
-	r.Use(requestLogger(logger))
-	r.Use(middleware.Recoverer)
+	csrfExemptNoCookie := map[string]bool{
+		"/api/v1/auth/signup": true,
+		"/api/v1/auth/login":  true,
+	}
 
-	r.Get("/healthz", handleHealthz)
+	r.Use(chimw.RequestID)
+	r.Use(chimw.RealIP)
+	r.Use(mw.RequestLogger(s.logger))
+	r.Use(mw.Recoverer(s.logger))
+	r.Use(mw.CORS(s.cfg.CORSAllowedOrigins))
+	r.Use(mw.CSRF(csrfExemptNoCookie))
+	r.Use(mw.OptionalAuth(s.tokens))
+
+	r.NotFound(func(w http.ResponseWriter, req *http.Request) {
+		httpx.WriteError(w, req, http.StatusNotFound, "not_found", "Route not found", nil)
+	})
+	r.MethodNotAllowed(func(w http.ResponseWriter, req *http.Request) {
+		httpx.WriteError(w, req, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed", nil)
+	})
+
+	r.Get("/healthz", s.handleHealthz)
+	r.Get("/readyz", s.handleReadyz)
+
+	r.Route("/api/v1", func(api chi.Router) {
+		// Auth endpoints
+		api.Get("/auth/csrf", s.handleCSRF)
+		api.Post("/auth/signup", s.handleSignup)
+		api.Post("/auth/login", s.handleLogin)
+		api.Post("/auth/refresh", s.handleRefresh)
+		api.Post("/auth/logout", s.handleLogout)
+
+		// Public share-link resolution
+		api.Get("/share-links/{token}", s.handleResolveShareLink)
+
+		// Single document read supports authenticated workspace member OR share token
+		api.Get("/documents/{docID}", s.handleGetDocument)
+
+		// Authenticated routes
+		api.Group(func(priv chi.Router) {
+			priv.Use(mw.RequireAuth)
+
+			priv.Get("/me", s.handleMe)
+			priv.Post("/ws-ticket", s.handleWSTicket)
+
+			// Workspaces
+			priv.Get("/workspaces", s.handleListWorkspaces)
+			priv.Post("/workspaces", s.handleCreateWorkspace)
+			priv.Get("/workspaces/{workspaceID}", s.handleGetWorkspace)
+			priv.Patch("/workspaces/{workspaceID}", s.handleUpdateWorkspace)
+			priv.Delete("/workspaces/{workspaceID}", s.handleDeleteWorkspace)
+
+			// Workspace members
+			priv.Get("/workspaces/{workspaceID}/members", s.handleListMembers)
+			priv.Patch("/workspaces/{workspaceID}/members/{memberID}", s.handleUpdateMemberRole)
+			priv.Delete("/workspaces/{workspaceID}/members/{memberID}", s.handleRemoveMember)
+			priv.Post("/workspaces/{workspaceID}/leave", s.handleLeaveWorkspace)
+
+			// Invites
+			priv.Get("/workspaces/{workspaceID}/invites", s.handleListInvites)
+			priv.Post("/workspaces/{workspaceID}/invites", s.handleCreateInvite)
+			priv.Delete("/workspaces/{workspaceID}/invites/{inviteID}", s.handleRevokeInvite)
+			priv.Post("/invites/{token}/accept", s.handleAcceptInvite)
+
+			// Workspace documents & favorites
+			priv.Get("/workspaces/{workspaceID}/documents", s.handleListDocuments)
+			priv.Get("/workspaces/{workspaceID}/documents/trash", s.handleListTrashedDocuments)
+			priv.Post("/workspaces/{workspaceID}/documents", s.handleCreateDocument)
+			priv.Get("/workspaces/{workspaceID}/favorites", s.handleListFavorites)
+
+			// Document mutations
+			priv.Patch("/documents/{docID}", s.handleUpdateDocument)
+			priv.Post("/documents/{docID}/trash", s.handleTrashDocument)
+			priv.Post("/documents/{docID}/restore", s.handleRestoreDocument)
+			priv.Delete("/documents/{docID}", s.handleDeleteDocument)
+
+			// Favorites
+			priv.Put("/documents/{docID}/favorite", s.handleAddFavorite)
+			priv.Delete("/documents/{docID}/favorite", s.handleRemoveFavorite)
+
+			// Share links management
+			priv.Get("/documents/{docID}/share-links", s.handleListShareLinks)
+			priv.Post("/documents/{docID}/share-links", s.handleCreateShareLink)
+			priv.Delete("/documents/{docID}/share-links/{linkID}", s.handleRevokeShareLink)
+		})
+	})
 
 	return r
 }
 
-func handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-			next.ServeHTTP(ww, r)
-			logger.Info("http_request",
-				"request_id", middleware.GetReqID(r.Context()),
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", ww.Status(),
-				"duration_ms", time.Since(start).Milliseconds(),
-			)
-		})
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	if s.pool == nil || s.redis == nil {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "not_ready", "Dependencies are not initialized", nil)
+		return
 	}
+	if err := s.pool.Ping(ctx); err != nil {
+		s.logger.Error("readyz_db_failed", "error", err)
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "db_unavailable", "Database is unavailable", nil)
+		return
+	}
+	if err := s.redis.Ping(ctx).Err(); err != nil {
+		s.logger.Error("readyz_redis_failed", "error", err)
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "redis_unavailable", "Redis is unavailable", nil)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
+
+// authorize invokes the single central RBAC function and writes standardized 401/403/404/500 responses on failure.
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, workspaceID, docID uuid.UUID, action rbac.Action) (rbac.Decision, bool) {
+	principal := rbac.Principal{
+		UserID:     mw.UserIDFromContext(r.Context()),
+		ShareToken: mw.ShareTokenFromRequest(r),
+	}
+	decision, err := rbac.Authorize(r.Context(), s.queries, principal, workspaceID, docID, action)
+	if err != nil {
+		if errors.Is(err, rbac.ErrNotFound) {
+			httpx.WriteError(w, r, http.StatusNotFound, "not_found", "Resource not found", nil)
+			return rbac.Decision{}, false
+		}
+		s.logger.Error("rbac_error", "request_id", chimw.GetReqID(r.Context()), "error", err, "action", action)
+		httpx.WriteError(w, r, http.StatusInternalServerError, "internal_error", "Authorization check failed", nil)
+		return rbac.Decision{}, false
+	}
+	if !decision.Allowed {
+		if principal.UserID == uuid.Nil {
+			httpx.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "Authentication required", nil)
+		} else {
+			httpx.WriteError(w, r, http.StatusForbidden, "forbidden", "You do not have permission to perform this action", nil)
+		}
+		return rbac.Decision{}, false
+	}
+	return decision, true
+}
+
+func parseUUIDParam(w http.ResponseWriter, r *http.Request, name string) (uuid.UUID, bool) {
+	raw := chi.URLParam(r, name)
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, "invalid_id", "Invalid UUID for "+name, map[string]string{name: "must be a valid UUID"})
+		return uuid.Nil, false
+	}
+	return id, true
 }

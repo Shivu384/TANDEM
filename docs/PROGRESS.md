@@ -3,7 +3,7 @@
 ## Phase Checklist
 
 - [x] **Phase 0**: Repo setup, spec, service scaffolds, Docker Compose, Makefile, linters, CI
-- [ ] **Phase 1**: Database schema, migrations, sqlc, and Go API foundation
+- [x] **Phase 1**: Database schema, migrations, sqlc, and Go API foundation
 - [ ] **Phase 2**: Auth (argon2id, JWT + rotating refresh cookies, WS ticket) and workspaces/invites/RBAC
 - [ ] **Phase 3**: Documents CRUD, nested pages, trash/restore, favorites, share links
 - [ ] **Phase 4**: Realtime collaboration (Go y-websocket opaque relay, presence/cursors, offline IndexedDB)
@@ -53,3 +53,57 @@ make down
 
 - None. (`go` and `golangci-lint` are not installed on the local host, so the `Makefile` transparently falls back to running them in Docker containers when unavailable locally.)
 - The `migrate` Makefile target is wired for `services/api/migrations/*.sql` and reports that no migrations exist yet (migrations begin in Phase 1).
+
+---
+
+## Phase 1 Details
+
+### What Was Built
+
+- **Migrations (`services/api/migrations/000001_init.{up,down}.sql`)**: All 15 tables from `docs/SPEC.md` (`users`, `refresh_tokens`, `workspaces`, `workspace_members`, `invites`, `documents`, `favorites`, `share_links`, `doc_updates`, `doc_snapshots`, `doc_versions`, `comment_threads`, `comments`, `notifications`, `activity`) with foreign keys, check constraints, indexes, and a GIN index (`idx_documents_search_text`) on `documents.search_text`. Embedded via `migrations/embed.go` for automatic `iofs` execution when `AUTO_MIGRATE=true` and in integration tests.
+- **sqlc + pgx pool**: Configured `services/api/sqlc.yaml` with `pgx/v5` and typed SQL queries under `services/api/db/queries/` generating `services/api/internal/db/`. Added `OpenPool` and `RunMigrations` helpers in `internal/db/pool.go`.
+- **Config, Errors & Middleware**: Env config loader (`internal/config`), standardized JSON error envelope + strict request decoding/validation (`internal/httpx`), structured JSON request logging with request IDs, JSON panic recovery, CORS origin allowlist, double-submit CSRF protection for cookie-auth mutations, and cookie auth extraction (`internal/middleware`).
+- **Auth (`internal/auth`, `internal/server/auth_handlers.go`)**:
+  - `argon2id` PHC password hashing/verification (64 MiB, t=3, p=2, constant-time compare).
+  - HS256 JWT access tokens (15 min) + opaque rotating refresh tokens in httpOnly cookies with family-based reuse detection (revokes entire token family on reuse).
+  - Redis-backed atomic login rate limiting (`429` + `Retry-After`) and 30s single-use `POST /api/v1/ws-ticket` (`GETDEL`).
+- **Workspaces & Invites (`internal/server/workspace_handlers.go`)**: Workspace CRUD, member listing, role updates (blocks demoting/removing last owner), leave workspace (blocks sole owner without transfer), invites (7-day expiry, hashed tokens, dev link logging, revoke, email-verified accept).
+- **Documents, Favorites & Share Links (`internal/server/document_handlers.go`)**: Create `doc`/`board`, rename, emoji icon, `parent_id` nesting with cycle detection, nested tree listing with `is_favorite`, subtree trash/restore (detaching from trashed parent on restore), permanent delete (requires trashed state), favorites CRUD, and revocable/expiring share links with public resolve endpoint.
+- **Central RBAC (`internal/rbac/rbac.go`)**: Single `Authorize(ctx, store, principal, workspaceID, docID, action)` function used by every workspace and document route, including share-link resolution and role ranking.
+- **Tests & Docs**: Unit tests for auth (`internal/auth/auth_test.go`), RBAC (`internal/rbac/rbac_test.go`), HTTP middleware (`internal/server/server_test.go`), full end-to-end integration tests against real Postgres + Redis (`internal/server/integration_test.go`), and complete endpoint documentation in `docs/API.md`.
+- **CI**: Added Postgres 16 and Redis 7 service containers to `.github/workflows/ci.yml` so Go integration tests run in CI.
+
+### How to Run & Test
+
+```bash
+make up
+curl http://localhost:8080/healthz   # {"status":"ok"}
+curl http://localhost:8080/readyz    # {"status":"ready"}
+
+# Migrations (manual)
+make migrate
+
+# Full unit + integration tests against compose Postgres/Redis
+docker exec tandem-postgres-1 psql -U tandem -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='tandem_test'" | grep -q 1 || docker exec tandem-postgres-1 psql -U tandem -d postgres -c "CREATE DATABASE tandem_test;"
+docker run --rm --network tandem_default \
+  -u "$(id -u):$(id -g)" \
+  -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod \
+  -e TEST_DATABASE_URL="postgres://tandem:tandem_dev_password@postgres:5432/tandem_test?sslmode=disable" \
+  -e TEST_REDIS_URL="redis://redis:6379/1" \
+  -v "$PWD/services/api:/src" -w /src \
+  golang:1.23-alpine go test -v ./...
+
+make lint
+```
+
+### Verification Results
+
+- `sqlc generate` — passed cleanly.
+- `migrate down -all` & `migrate up` — verified all 15 tables + `schema_migrations` and `idx_documents_search_text` GIN index.
+- Unit & integration tests (`auth`, `rbac`, `server` + `TestIntegrationEndToEnd`) — all passed against real Postgres 16 and Redis 7.
+- `make fmt` & `make lint` (`golangci-lint`, ESLint, Prettier) — passed with zero issues.
+- `make up` — rebuilt `api` image, auto-migrated dev database, `GET /healthz` returned `{"status":"ok"}`, `GET /readyz` returned `{"status":"ready"}`.
+
+### Known Issues
+
+- None. (`go test -race` requires `CGO_ENABLED=1` and a C compiler, so local Docker runs on Alpine omit `-race`; GitHub Actions runs on `ubuntu-latest` with `-race` enabled.)

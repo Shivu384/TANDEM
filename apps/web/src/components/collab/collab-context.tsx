@@ -11,6 +11,7 @@ export interface CollabPeer {
   color: string;
   isTyping: boolean;
   isSelf: boolean;
+  activeCardId?: string | null;
 }
 
 export interface CollabState {

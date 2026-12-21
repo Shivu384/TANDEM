@@ -27,14 +27,16 @@ export interface DocCollabSession {
   peers: CollabPeer[];
   userColor: string;
   notifyTyping: () => void;
+  setActiveCardId: (cardId: string | null) => void;
 }
 
 /**
+ * Shared hook used by both documents and kanban boards.
  * Creates a Y.Doc backed by IndexedDB offline storage and a y-websocket WebsocketProvider
  * that fetches a fresh single-use /ws-ticket before every connect and reconnect,
  * with exponential backoff + jitter.
  */
-export function useDocCollab({ docId, user, enabled }: UseDocCollabInput): DocCollabSession {
+export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCollabSession {
   const userId = user?.id ?? "";
   const userName = user?.name ?? "";
   const userColor = React.useMemo(() => getUserColor(userId || "anonymous"), [userId]);
@@ -61,6 +63,10 @@ export function useDocCollab({ docId, user, enabled }: UseDocCollabInput): DocCo
         at: Date.now(),
       });
     }, TYPING_TIMEOUT_MS);
+  }, []);
+
+  const setActiveCardId = React.useCallback((cardId: string | null) => {
+    providerRef.current?.awareness.setLocalStateField("activeCardId", cardId);
   }, []);
 
   React.useEffect(() => {
@@ -152,6 +158,7 @@ export function useDocCollab({ docId, user, enabled }: UseDocCollabInput): DocCo
         if (!u?.name) return;
         const typing = state.typing as { active?: boolean; at?: number } | undefined;
         const isTyping = Boolean(typing?.active && typing.at && now - typing.at < TYPING_STALE_MS);
+        const activeCardId = typeof state.activeCardId === "string" ? state.activeCardId : null;
         list.push({
           clientId,
           userId: u.id,
@@ -159,6 +166,7 @@ export function useDocCollab({ docId, user, enabled }: UseDocCollabInput): DocCo
           color: u.color ?? getUserColor(u.id ?? String(clientId)),
           isTyping,
           isSelf: clientId === selfId,
+          activeCardId,
         });
       });
       setPeers(list);
@@ -249,5 +257,9 @@ export function useDocCollab({ docId, user, enabled }: UseDocCollabInput): DocCo
     peers,
     userColor,
     notifyTyping,
+    setActiveCardId,
   };
 }
+
+// Backwards-compatible alias for existing imports.
+export const useDocCollab = useCollabDoc;

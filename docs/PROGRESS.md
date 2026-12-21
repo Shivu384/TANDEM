@@ -152,3 +152,28 @@ The Go server (`services/api/internal/realtime/`) speaks the `y-websocket` binar
 - Start the stack with `REDIS_PORT=6380 make up` (if host port `6379` is occupied) and run:
   1. Go tests (`services/api`) and `bench/harness` (`npm test`).
   2. Two browser windows (two different users) on the same doc: verify live typing, cursors with name labels, presence avatars + typing indicator, offline edit + reconnect convergence, read-only banner for viewer/commenter, and per-user undo/redo.
+
+---
+
+## Phase 5 (Collaborative Kanban Board) Details
+
+### What Was Built
+
+- **Yjs kanban model (`apps/web/src/lib/kanban-model.ts`)**:
+  - `Y.Map` of columns (`doc.getMap("columns")`) and `Y.Map` of cards (`doc.getMap("cards")`) keyed by id; ordering by `fractional-indexing` strings with deterministic lexicographic comparator + `id` tie-breaker. Zero `Y.Array` moves.
+  - Card descriptions stored in nested `Y.XmlFragment`s under `doc.getMap("cardDescriptions")`.
+  - Per-user `Y.UndoManager` scoped to `BOARD_LOCAL_ORIGIN`.
+- **Shared collaboration hook (`apps/web/src/hooks/use-doc-collab.ts`)**:
+  - Exported `useCollabDoc` (shared by both docs and boards; `useDocCollab` retained as alias).
+  - Extended awareness with `activeCardId` so collaborators' avatars appear on the card they are viewing.
+- **Kanban UI (`apps/web/src/components/board/kanban-board.tsx`, `card-detail-drawer.tsx`)**:
+  - Linear/Trello-style columns using `@dnd-kit/core`, `@dnd-kit/sortable`, and keyboard sensor.
+  - Drag cards within/across columns, drag columns to reorder, add/rename/delete columns, quick-add card, label & assignee filter bar, read-only banner for viewers/commenters, per-user undo/redo buttons + shortcuts (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`).
+  - Card detail drawer (`shadcn Sheet`): editable title, nested BlockNote description editor, labels, assignee (workspace members), due date, created at, delete card.
+- **Unit tests (`apps/web/src/lib/kanban-model.test.mjs`)**: Concurrent moves of the same card (no duplicates, deterministic convergence), fractional-index reordering, and per-user `UndoManager` isolation.
+
+### Verification Results
+
+- `node --test apps/web/src/lib/kanban-model.test.mjs` — 3/3 passed.
+- `apps/web`: `npm run typecheck` and `npm run lint` — passed with 0 errors.
+- Pending (Docker stopped per earlier instruction): live two-window browser check.

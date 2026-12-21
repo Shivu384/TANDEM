@@ -7,8 +7,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FileText, KanbanSquare, RotateCcw, Smile, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
-import { queryKeys, useDocument, useMe } from "@/lib/queries";
-import { useDocCollab } from "@/hooks/use-doc-collab";
+import { queryKeys, useDocument, useMe, useMembers } from "@/lib/queries";
+import { useCollabDoc } from "@/hooks/use-doc-collab";
 import { useCollabContext } from "@/components/collab/collab-context";
 import { canEdit, QUICK_EMOJIS } from "@/components/app-shell/doc-utils";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +37,20 @@ const CollaborativeDocEditor = dynamic(
   },
 );
 
+const KanbanBoard = dynamic(
+  () => import("@/components/board/kanban-board").then((mod) => mod.KanbanBoard),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex gap-3">
+        <Skeleton className="h-72 w-72 rounded-xl" />
+        <Skeleton className="h-72 w-72 rounded-xl" />
+        <Skeleton className="h-72 w-72 rounded-xl" />
+      </div>
+    ),
+  },
+);
+
 export default function DocumentPage() {
   const params = useParams<{ workspaceId: string; docId: string }>();
   const router = useRouter();
@@ -44,28 +58,29 @@ export default function DocumentPage() {
   const { workspaceId, docId } = params;
 
   const me = useMe();
+  const membersQuery = useMembers(workspaceId);
   const docQuery = useDocument(docId);
   const detail = docQuery.data;
   const doc = detail?.document;
   const editable = canEdit(detail?.role);
   const isTrashed = Boolean(doc?.trashed_at);
-  const isCollabDoc = Boolean(doc && doc.type === "doc" && !isTrashed);
+  const isCollabActive = Boolean(doc && !isTrashed);
 
   const collabUser = React.useMemo(
     () => (me.data ? { id: me.data.id, name: me.data.name } : null),
     [me.data],
   );
 
-  const collab = useDocCollab({
+  const collab = useCollabDoc({
     docId,
     user: collabUser,
-    enabled: isCollabDoc,
+    enabled: isCollabActive,
   });
 
   const { setState: setCollabState, clear: clearCollabState } = useCollabContext();
 
   React.useEffect(() => {
-    if (!isCollabDoc) {
+    if (!isCollabActive) {
       clearCollabState();
       return;
     }
@@ -76,7 +91,7 @@ export default function DocumentPage() {
       peers: collab.peers,
     });
   }, [
-    isCollabDoc,
+    isCollabActive,
     docId,
     collab.status,
     collab.localReady,
@@ -217,7 +232,12 @@ export default function DocumentPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-6 md:p-10">
+    <div
+      className={cn(
+        "mx-auto flex w-full flex-1 flex-col gap-6 p-6 md:p-10",
+        doc.type === "board" ? "max-w-full" : "max-w-4xl",
+      )}
+    >
       {isTrashed ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-sm">
           <span className="text-destructive">This page is in Trash.</span>
@@ -362,20 +382,38 @@ export default function DocumentPage() {
         </div>
       </div>
 
-      {doc.type === "doc" && !isTrashed ? (
+      {!isTrashed ? (
         collab.doc && collab.provider && collabUser ? (
-          <CollaborativeDocEditor
-            doc={collab.doc}
-            provider={collab.provider}
-            user={{
-              id: collabUser.id,
-              name: collabUser.name,
-              color: collab.userColor,
-            }}
-            editable={editable}
-            role={detail.role}
-            onLocalChange={collab.notifyTyping}
-          />
+          doc.type === "board" ? (
+            <KanbanBoard
+              doc={collab.doc}
+              provider={collab.provider}
+              user={{
+                id: collabUser.id,
+                name: collabUser.name,
+                color: collab.userColor,
+              }}
+              role={detail.role}
+              editable={editable}
+              members={membersQuery.data ?? []}
+              peers={collab.peers}
+              onLocalChange={collab.notifyTyping}
+              onActiveCardChange={collab.setActiveCardId}
+            />
+          ) : (
+            <CollaborativeDocEditor
+              doc={collab.doc}
+              provider={collab.provider}
+              user={{
+                id: collabUser.id,
+                name: collabUser.name,
+                color: collab.userColor,
+              }}
+              editable={editable}
+              role={detail.role}
+              onLocalChange={collab.notifyTyping}
+            />
+          )
         ) : (
           <div className="space-y-3 rounded-lg border p-6">
             <Skeleton className="h-6 w-2/3" />
@@ -393,13 +431,9 @@ export default function DocumentPage() {
                 <FileText className="size-5 text-muted-foreground" />
               )}
             </div>
-            <CardTitle className="text-base">
-              {isTrashed ? "Restore to edit" : "Collaborative kanban board"}
-            </CardTitle>
+            <CardTitle className="text-base">Restore to edit</CardTitle>
             <CardDescription className="max-w-sm">
-              {isTrashed
-                ? "Restore this document from trash to resume collaborative editing."
-                : "Real-time Yjs board with columns, cards, and drag-and-drop arrives in Phase 5."}
+              Restore this page from trash to resume collaborative editing.
             </CardDescription>
           </CardHeader>
           <CardContent />

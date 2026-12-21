@@ -239,3 +239,30 @@ flowchart LR
 ### Verification Notes
 
 - Pending (Docker stopped per earlier instruction): `go test` on `scaling_test.go` and `RUN_DOCKER_KILL=true node --test bench/harness/scaling.test.mjs`.
+
+---
+
+## Phase 7 (Snapshots, Search, and Version History) Details
+
+### What Was Built
+
+- **Compactor worker (`services/compactor/src/compact.ts`, `src/index.ts`)**:
+  - Polls for documents with `>300` pending updates or pending updates older than 2 minutes.
+  - Uses Postgres transaction-scoped advisory locks (`pg_try_advisory_xact_lock`) so concurrent compactors never double-merge the same doc.
+  - Merges snapshot + pending updates via `Y.mergeUpdates`, updates `doc_snapshots.last_update_id`, deletes merged rows, extracts plain text (doc XML blocks; board columns, cards, labels, descriptions), updates `documents.search_plain_text` + weighted `search_text` (`A` title, `B` body), and creates automatic 30-minute versions — all in one transaction.
+  - Exposes Prometheus `/metrics` on port `9101` (`tandem_compactor_duration_seconds`, `tandem_compactor_docs_compacted_total`, `tandem_compactor_updates_merged_total`, `tandem_compactor_auto_versions_total`, `tandem_compactor_errors_total`) and `/healthz`.
+- **Migration & Search/Versions API (`services/api`)**:
+  - `migrations/000002_search_plain_text.{up,down}.sql` adds `documents.search_plain_text`.
+  - `db/queries/search_versions.sql` + `internal/db/search_versions.go` + `internal/server/search_versions_handlers.go`:
+    - `GET /api/v1/workspaces/{workspaceID}/search?q=...` (ranked `ts_rank`, `<mark>` `ts_headline` snippets, RBAC-scoped, excludes trash).
+    - `GET /api/v1/documents/{docID}/versions`, `POST /api/v1/documents/{docID}/versions`, `GET /api/v1/documents/{docID}/versions/{versionID}`.
+  - Integration test: `services/api/internal/server/search_versions_test.go`.
+- **Frontend (`apps/web`)**:
+  - `Cmd/Ctrl+K` Command Palette (`src/components/app-shell/command-palette.tsx`) using shadcn `Command`: full-text search with safe `<mark>` highlighting, recent docs, New doc, New board, Toggle theme.
+  - Version History side panel (`src/components/versions/versions-panel.tsx`) + `src/lib/yjs-restore.ts`: manual named save, read-only preview (doc via read-only BlockNote, board snapshot columns/cards), restore inside ONE Yjs transaction with `AlertDialog` confirmation so connected collaborators receive normal sync updates.
+
+### Verification Results
+
+- `services/compactor`: `npm run typecheck`, `npm run build`, `npm run lint`, and `node --test src/compact.test.mjs` — all passed (2/2 tests).
+- `apps/web`: `npm run typecheck` and `npm run lint` — passed (0 errors/warnings).
+- Pending (Docker stopped per earlier instruction): `go test` on `search_versions_test.go`.

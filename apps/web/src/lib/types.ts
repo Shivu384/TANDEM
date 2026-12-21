@@ -137,6 +137,26 @@ export interface ApiErrorPayload {
   };
 }
 
+export interface SearchResult {
+  id: string;
+  workspace_id: string;
+  type: DocumentType;
+  title: string;
+  icon: string;
+  updated_at: string;
+  rank: number;
+  snippet: string;
+}
+
+export interface DocVersionMeta {
+  id: string;
+  doc_id: string;
+  name: string;
+  created_by?: string | NullUUID | null;
+  created_by_name: string;
+  created_at: string;
+}
+
 export function extractUUID(value: string | NullUUID | null | undefined): string | null {
   if (!value) return null;
   if (typeof value === "string") return value;

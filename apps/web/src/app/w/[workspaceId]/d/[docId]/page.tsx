@@ -4,13 +4,14 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { FileText, KanbanSquare, RotateCcw, Smile, Star, Trash2 } from "lucide-react";
+import { FileText, History, KanbanSquare, RotateCcw, Smile, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { queryKeys, useDocument, useMe, useMembers } from "@/lib/queries";
 import { useCollabDoc } from "@/hooks/use-doc-collab";
 import { useCollabContext } from "@/components/collab/collab-context";
 import { canEdit, QUICK_EMOJIS } from "@/components/app-shell/doc-utils";
+import { VersionsPanel } from "@/components/versions/versions-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -110,6 +111,7 @@ export default function DocumentPage() {
   const [iconOpen, setIconOpen] = React.useState(false);
   const [customIcon, setCustomIcon] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const [versionsOpen, setVersionsOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (doc) {
@@ -360,6 +362,16 @@ export default function DocumentPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {!isTrashed ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Version history"
+              onClick={() => setVersionsOpen(true)}
+            >
+              <History className="size-4" />
+            </Button>
+          ) : null}
           <Button
             size="icon-sm"
             variant="ghost"
@@ -439,6 +451,14 @@ export default function DocumentPage() {
           <CardContent />
         </Card>
       )}
+      <VersionsPanel
+        open={versionsOpen}
+        onOpenChange={setVersionsOpen}
+        docId={doc.id}
+        docType={doc.type}
+        ydoc={collab.doc}
+        editable={editable}
+      />
     </div>
   );
 }

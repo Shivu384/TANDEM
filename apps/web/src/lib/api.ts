@@ -6,9 +6,11 @@ import type {
   DocumentItem,
   DocumentNode,
   DocumentType,
+  DocVersionMeta,
   FavoriteDocument,
   InviteRole,
   Role,
+  SearchResult,
   ShareLink,
   User,
   Workspace,
@@ -339,6 +341,27 @@ export const api = {
       request<{ document: DocumentItem; role: InviteRole; expires_at: string | null }>(
         `/api/v1/share-links/${encodeURIComponent(token)}`,
         { skipRefresh: true },
+      ),
+  },
+
+  search: {
+    workspace: (workspaceId: string, q: string) =>
+      request<{ results: SearchResult[] }>(
+        `/api/v1/workspaces/${workspaceId}/search?q=${encodeURIComponent(q)}`,
+      ),
+  },
+
+  versions: {
+    list: (docId: string) =>
+      request<{ versions: DocVersionMeta[] }>(`/api/v1/documents/${docId}/versions`),
+    create: (docId: string, body: { name: string; data?: string }) =>
+      request<{ version: DocVersionMeta }>(`/api/v1/documents/${docId}/versions`, {
+        method: "POST",
+        body,
+      }),
+    get: (docId: string, versionId: string) =>
+      request<{ version: DocVersionMeta; data: string }>(
+        `/api/v1/documents/${docId}/versions/${versionId}`,
       ),
   },
 };

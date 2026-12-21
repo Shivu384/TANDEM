@@ -156,11 +156,17 @@ func (s *Server) Router() http.Handler {
 			priv.Delete("/workspaces/{workspaceID}/invites/{inviteID}", s.handleRevokeInvite)
 			priv.Post("/invites/{token}/accept", s.handleAcceptInvite)
 
-			// Workspace documents & favorites
+			// Workspace documents, search & favorites
 			priv.Get("/workspaces/{workspaceID}/documents", s.handleListDocuments)
 			priv.Get("/workspaces/{workspaceID}/documents/trash", s.handleListTrashedDocuments)
 			priv.Post("/workspaces/{workspaceID}/documents", s.handleCreateDocument)
 			priv.Get("/workspaces/{workspaceID}/favorites", s.handleListFavorites)
+			priv.Get("/workspaces/{workspaceID}/search", s.handleSearchDocuments)
+
+			// Document versions
+			priv.Get("/documents/{docID}/versions", s.handleListVersions)
+			priv.Post("/documents/{docID}/versions", s.handleCreateVersion)
+			priv.Get("/documents/{docID}/versions/{versionID}", s.handleGetVersion)
 
 			// Document mutations
 			priv.Patch("/documents/{docID}", s.handleUpdateDocument)

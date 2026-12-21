@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, LogOut, Settings, Share2, Wifi, WifiOff } from "lucide-react";
+import { Loader2, LogOut, Search, Settings, Share2, Wifi, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { useDocument, useDocumentTree, useMe, useWorkspace } from "@/lib/queries";
@@ -33,6 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useCollabContext } from "@/components/collab/collab-context";
 import { canEdit, findBreadcrumbPath, initials } from "@/components/app-shell/doc-utils";
+import { CommandPalette } from "@/components/app-shell/command-palette";
 import { ShareDialog } from "@/components/app-shell/share-dialog";
 
 export function TopBar() {
@@ -51,6 +52,7 @@ export function TopBar() {
   const { state: collab } = useCollabContext();
 
   const [shareOpen, setShareOpen] = React.useState(false);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
 
   const showCollab = Boolean(docId && collab.docId === docId);
   const typingPeers = showCollab ? collab.peers.filter((p) => !p.isSelf && p.isTyping) : [];
@@ -212,6 +214,18 @@ export function TopBar() {
             </div>
           ) : null}
 
+          <Button
+            variant="outline"
+            size="sm"
+            className="hidden h-7 gap-1.5 px-2 text-xs text-muted-foreground sm:inline-flex"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Search (Cmd+K)"
+          >
+            <Search className="size-3.5" />
+            <span>Search</span>
+            <kbd className="rounded-sm bg-muted px-1 text-[10px] font-medium">⌘K</kbd>
+          </Button>
+
           {docId && doc.data?.document ? (
             <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}>
               <Share2 className="size-3.5" />
@@ -259,6 +273,13 @@ export function TopBar() {
           </DropdownMenu>
         </div>
       </header>
+
+      <CommandPalette
+        workspaceId={workspaceId}
+        editable={canEdit(workspace.data?.role)}
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+      />
 
       {docId && doc.data?.document ? (
         <ShareDialog

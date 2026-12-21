@@ -1,5 +1,8 @@
 import type {
+  ActivityItem,
   ApiErrorPayload,
+  CommentItem,
+  CommentThread,
   CreateInviteResponse,
   CreateShareLinkResponse,
   DocumentDetailResponse,
@@ -9,6 +12,7 @@ import type {
   DocVersionMeta,
   FavoriteDocument,
   InviteRole,
+  NotificationItem,
   Role,
   SearchResult,
   ShareLink,
@@ -363,5 +367,63 @@ export const api = {
       request<{ version: DocVersionMeta; data: string }>(
         `/api/v1/documents/${docId}/versions/${versionId}`,
       ),
+  },
+
+  comments: {
+    list: (docId: string, status: "all" | "open" | "resolved" = "all") =>
+      request<{ threads: CommentThread[] }>(`/api/v1/documents/${docId}/comments?status=${status}`),
+    create: (
+      docId: string,
+      body: { anchor_id: string; body: string; mentioned_user_ids?: string[] },
+    ) =>
+      request<{ thread: CommentThread }>(`/api/v1/documents/${docId}/comments`, {
+        method: "POST",
+        body,
+      }),
+    reply: (
+      docId: string,
+      threadId: string,
+      body: { body: string; mentioned_user_ids?: string[] },
+    ) =>
+      request<{ comment: CommentItem }>(`/api/v1/documents/${docId}/comments/${threadId}/replies`, {
+        method: "POST",
+        body,
+      }),
+    update: (commentId: string, body: string) =>
+      request<{ comment: CommentItem }>(`/api/v1/comments/${commentId}`, {
+        method: "PATCH",
+        body: { body },
+      }),
+    delete: (commentId: string) =>
+      request<{ status: string }>(`/api/v1/comments/${commentId}`, {
+        method: "DELETE",
+      }),
+    resolve: (docId: string, threadId: string) =>
+      request<{ thread: CommentThread }>(
+        `/api/v1/documents/${docId}/comments/${threadId}/resolve`,
+        { method: "POST" },
+      ),
+    reopen: (docId: string, threadId: string) =>
+      request<{ thread: CommentThread }>(`/api/v1/documents/${docId}/comments/${threadId}/reopen`, {
+        method: "POST",
+      }),
+  },
+
+  notifications: {
+    list: () =>
+      request<{ notifications: NotificationItem[]; unread_count: number }>("/api/v1/notifications"),
+    markRead: (notificationId: string) =>
+      request<{ status: string }>(`/api/v1/notifications/${notificationId}/read`, {
+        method: "POST",
+      }),
+    markAllRead: () =>
+      request<{ status: string }>("/api/v1/notifications/read-all", {
+        method: "POST",
+      }),
+  },
+
+  activity: {
+    list: (docId: string) =>
+      request<{ activity: ActivityItem[] }>(`/api/v1/documents/${docId}/activity`),
   },
 };

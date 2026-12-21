@@ -58,6 +58,12 @@ func NewWithOptions(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool,
 	var store realtime.DocStore
 	if q != nil {
 		store = q
+		if wsOpts.OnDocUpdated == nil {
+			queriesRef := q
+			wsOpts.OnDocUpdated = func(ctx context.Context, docID, userID uuid.UUID) {
+				_ = queriesRef.RecordActivity(ctx, docID, userID, "edited", map[string]any{})
+			}
+		}
 	}
 	return &Server{
 		cfg:     cfg,
@@ -167,6 +173,25 @@ func (s *Server) Router() http.Handler {
 			priv.Get("/documents/{docID}/versions", s.handleListVersions)
 			priv.Post("/documents/{docID}/versions", s.handleCreateVersion)
 			priv.Get("/documents/{docID}/versions/{versionID}", s.handleGetVersion)
+
+			// Comments & live doc events
+			priv.Get("/documents/{docID}/comments", s.handleListComments)
+			priv.Post("/documents/{docID}/comments", s.handleCreateComment)
+			priv.Post("/documents/{docID}/comments/{threadID}/replies", s.handleReplyComment)
+			priv.Post("/documents/{docID}/comments/{threadID}/resolve", s.handleResolveThread)
+			priv.Post("/documents/{docID}/comments/{threadID}/reopen", s.handleReopenThread)
+			priv.Patch("/comments/{commentID}", s.handleUpdateComment)
+			priv.Delete("/comments/{commentID}", s.handleDeleteComment)
+			priv.Get("/documents/{docID}/events", s.handleDocEventsStream)
+
+			// Activity feed
+			priv.Get("/documents/{docID}/activity", s.handleListActivity)
+
+			// Notifications (REST + SSE)
+			priv.Get("/notifications", s.handleListNotifications)
+			priv.Get("/notifications/stream", s.handleNotificationsStream)
+			priv.Post("/notifications/read-all", s.handleMarkAllNotificationsRead)
+			priv.Post("/notifications/{notificationID}/read", s.handleMarkNotificationRead)
 
 			// Document mutations
 			priv.Patch("/documents/{docID}", s.handleUpdateDocument)

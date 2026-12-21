@@ -157,6 +157,52 @@ export interface DocVersionMeta {
   created_at: string;
 }
 
+export interface CommentItem {
+  id: string;
+  thread_id: string;
+  author_id?: string | NullUUID | null;
+  author_name: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommentThread {
+  id: string;
+  doc_id: string;
+  anchor_id: string;
+  created_by?: string | NullUUID | null;
+  resolved_at: string | null;
+  resolved_by?: string | NullUUID | null;
+  created_at: string;
+  updated_at: string;
+  comments: CommentItem[];
+}
+
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  type: "mention" | "invite" | "comment_reply";
+  workspace_id?: string | NullUUID | null;
+  doc_id?: string | NullUUID | null;
+  actor_id?: string | NullUUID | null;
+  actor_name: string;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface ActivityItem {
+  id: string;
+  doc_id: string;
+  user_id?: string | NullUUID | null;
+  user_name: string;
+  action: "edited" | "version_saved" | "commented" | "shared";
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 export function extractUUID(value: string | NullUUID | null | undefined): string | null {
   if (!value) return null;
   if (typeof value === "string") return value;

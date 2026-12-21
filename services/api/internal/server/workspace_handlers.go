@@ -463,6 +463,13 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	}
 
 	inviteURL := fmt.Sprintf("%s/invites/%s", s.cfg.AppBaseURL, rawToken)
+	if invitedUser, uErr := s.queries.GetUserByEmail(r.Context(), req.Email); uErr == nil {
+		s.emitNotification(r.Context(), invitedUser.ID, "invite", wsID, uuid.Nil, uid, map[string]any{
+			"invite_id": inv.ID.String(),
+			"role":      string(role),
+			"token":     rawToken,
+		})
+	}
 	if s.cfg.IsDev() {
 		s.logger.Info("dev_invite_link",
 			"workspace_id", wsID,

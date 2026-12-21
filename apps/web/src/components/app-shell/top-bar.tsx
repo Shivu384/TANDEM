@@ -35,6 +35,7 @@ import { useCollabContext } from "@/components/collab/collab-context";
 import { canEdit, findBreadcrumbPath, initials } from "@/components/app-shell/doc-utils";
 import { CommandPalette } from "@/components/app-shell/command-palette";
 import { ShareDialog } from "@/components/app-shell/share-dialog";
+import { NotificationsBell } from "@/components/notifications/notifications-bell";
 
 export function TopBar() {
   const params = useParams<{ workspaceId: string; docId?: string }>();
@@ -233,6 +234,7 @@ export function TopBar() {
             </Button>
           ) : null}
 
+          <NotificationsBell />
           <ThemeToggle />
 
           <DropdownMenu>
@@ -285,9 +287,11 @@ export function TopBar() {
         <ShareDialog
           open={shareOpen}
           onOpenChange={setShareOpen}
+          workspaceId={workspaceId}
           docId={docId}
           docTitle={doc.data.document.title}
           canManage={canEdit(doc.data.role)}
+          canInvite={workspace.data?.role === "owner"}
         />
       ) : null}
     </>

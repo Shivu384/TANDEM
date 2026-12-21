@@ -266,3 +266,36 @@ flowchart LR
 - `services/compactor`: `npm run typecheck`, `npm run build`, `npm run lint`, and `node --test src/compact.test.mjs` — all passed (2/2 tests).
 - `apps/web`: `npm run typecheck` and `npm run lint` — passed (0 errors/warnings).
 - Pending (Docker stopped per earlier instruction): `go test` on `search_versions_test.go`.
+
+---
+
+## Phase 8 (Comments, Notifications, Activity, Sharing & Export) Details
+
+### What Was Built
+
+- **Comments API & DB (`services/api/internal/db/collab_features.go`, `internal/server/collab_handlers.go`)**:
+  - Threaded comments anchored to block or card IDs (`GET/POST /api/v1/documents/{docID}/comments`, `POST .../replies`, `PATCH/DELETE /api/v1/comments/{commentID}`, `POST .../resolve`, `POST .../reopen`).
+  - RBAC enforced: `owner`/`editor`/`commenter` can comment; `viewer` gets `403`; only the comment author can edit/delete their own comment.
+  - `@mention` and reply notifications saved to Postgres and published on Redis `user:<userId>`.
+  - Live comment changes fanned out on Redis `doc:<docId>` (`PubSubEvent`) and streamed via SSE at `GET /api/v1/documents/{docID}/events`.
+- **Notifications (REST + cross-replica SSE)**:
+  - `GET /api/v1/notifications`, `GET /api/v1/notifications/stream` (SSE subscribed to `user:<userId>`), `POST /api/v1/notifications/{notificationID}/read`, `POST /api/v1/notifications/read-all`.
+  - Also emits `invite` notifications when inviting an existing user.
+- **Activity feed**:
+  - `GET /api/v1/documents/{docID}/activity`. Records `edited` (batched to one row per user per 5 minutes, wired via `Hub` `OnDocUpdated` callback), `version_saved`, `commented`, and `shared`.
+- **Frontend (`apps/web`)**:
+  - `CommentsPanel` (`src/components/comments/comments-panel.tsx`): open/resolved/all filter, `@mention` autocomplete of workspace members, replies, author edit/delete, resolve/reopen, live SSE refresh, `?thread=<id>` highlight.
+  - `NotificationsBell` (`src/components/notifications/notifications-bell.tsx`): unread badge, live SSE toast + refresh, mark read / mark all read, click navigates to doc & highlights thread.
+  - `ActivityPanel` (`src/components/activity/activity-panel.tsx`): chronological document activity feed.
+  - Upgraded `ShareDialog` (`src/components/app-shell/share-dialog.tsx`) with Notion-style **Share links** + **Invite members** tabs.
+  - **Export**: Doc -> Markdown (`editor.blocksToMarkdownLossy`) and Board -> CSV (`src/lib/export-utils.ts`, RFC-4180 escaped).
+- **Tests**:
+  - `services/api/internal/server/phase8_test.go`: comment RBAC, author-only edit/delete, resolve/reopen, cross-replica SSE mention delivery, 5-minute `edited` activity batching, mark-all-read.
+  - `apps/web/src/lib/export-utils.test.mjs`: CSV escaping unit test.
+
+### Verification Results
+
+- `apps/web`: `node --test src/lib/kanban-model.test.mjs src/lib/export-utils.test.mjs` — 4/4 passed.
+- `apps/web`: `npm run typecheck`, `npm run lint`, and `npm run build` — all passed cleanly (0 errors/warnings).
+- `services/compactor`: `npm run typecheck`, `npm run build`, `npm run lint`, and `node --test src/compact.test.mjs` — all passed (2/2 tests).
+- Pending (Docker stopped per earlier instruction): Go integration tests (`realtime_test.go`, `scaling_test.go`, `search_versions_test.go`, `phase8_test.go`), `golangci-lint`, `bench/harness` suites, and live two-user browser checks.

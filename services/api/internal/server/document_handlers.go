@@ -621,6 +621,7 @@ func (s *Server) handleCreateShareLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	shareURL := fmt.Sprintf("%s/share/%s", s.cfg.AppBaseURL, rawToken)
+	_ = s.queries.RecordActivity(r.Context(), docID, uid, "shared", map[string]any{"role": string(role)})
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
 		"share_link": map[string]any{
 			"id":         link.ID,

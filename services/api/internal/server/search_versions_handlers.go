@@ -123,6 +123,7 @@ func (s *Server) handleCreateVersion(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusInternalServerError, "internal_error", "Failed to save version", nil)
 		return
 	}
+	_ = s.queries.RecordActivity(r.Context(), docID, uid, "version_saved", map[string]any{"version_id": ver.ID.String(), "name": ver.Name})
 
 	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"version": ver})
 }

@@ -2,15 +2,30 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { useParams, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
-import { FileText, History, KanbanSquare, RotateCcw, Smile, Star, Trash2 } from "lucide-react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Activity,
+  Download,
+  FileText,
+  History,
+  KanbanSquare,
+  MessageSquare,
+  RotateCcw,
+  Smile,
+  Star,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import { queryKeys, useDocument, useMe, useMembers } from "@/lib/queries";
 import { useCollabDoc } from "@/hooks/use-doc-collab";
 import { useCollabContext } from "@/components/collab/collab-context";
 import { canEdit, QUICK_EMOJIS } from "@/components/app-shell/doc-utils";
+import { boardToCSV, downloadTextFile, sanitizeFilename } from "@/lib/export-utils";
+import { readCards, readColumns } from "@/lib/kanban-model";
+import { ActivityPanel } from "@/components/activity/activity-panel";
+import { CommentsPanel } from "@/components/comments/comments-panel";
 import { VersionsPanel } from "@/components/versions/versions-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,11 +67,13 @@ const KanbanBoard = dynamic(
   },
 );
 
-export default function DocumentPage() {
+function DocumentPageInner() {
   const params = useParams<{ workspaceId: string; docId: string }>();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { workspaceId, docId } = params;
+  const threadParam = searchParams.get("thread");
 
   const me = useMe();
   const membersQuery = useMembers(workspaceId);
@@ -102,9 +119,7 @@ export default function DocumentPage() {
   ]);
 
   React.useEffect(() => {
-    return () => {
-      clearCollabState();
-    };
+    return () => clearCollabState();
   }, [clearCollabState]);
 
   const [title, setTitle] = React.useState("");
@@ -112,12 +127,34 @@ export default function DocumentPage() {
   const [customIcon, setCustomIcon] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [versionsOpen, setVersionsOpen] = React.useState(false);
+  const [commentsOpen, setCommentsOpen] = React.useState(Boolean(threadParam));
+  const [commentAnchor, setCommentAnchor] = React.useState<string | undefined>(undefined);
+  const [activityOpen, setActivityOpen] = React.useState(false);
 
   React.useEffect(() => {
-    if (doc) {
-      setTitle(doc.title);
+    if (threadParam) {
+      setCommentsOpen(true);
     }
+  }, [threadParam]);
+
+  React.useEffect(() => {
+    if (doc) setTitle(doc.title);
   }, [doc]);
+
+  // Preload comment counts for board cards.
+  const openThreadsQuery = useQuery({
+    queryKey: ["document", docId, "comments", "open"],
+    queryFn: async () => (await api.comments.list(docId, "open")).threads,
+    enabled: Boolean(doc && doc.type === "board" && !isTrashed),
+  });
+
+  const commentCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of openThreadsQuery.data ?? []) {
+      counts[t.anchor_id] = (counts[t.anchor_id] ?? 0) + 1;
+    }
+    return counts;
+  }, [openThreadsQuery.data]);
 
   async function savePatch(patch: { title?: string; icon?: string }, successMessage?: string) {
     if (!doc || !editable) return;
@@ -203,6 +240,13 @@ export default function DocumentPage() {
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : "Failed to restore page");
     }
+  }
+
+  function handleExportBoardCSV() {
+    if (!doc || !collab.doc) return;
+    const csv = boardToCSV(readColumns(collab.doc), readCards(collab.doc), membersQuery.data ?? []);
+    downloadTextFile(sanitizeFilename(doc.title, "csv"), csv, "text/csv;charset=utf-8");
+    toast.success("Board exported as CSV");
   }
 
   if (docQuery.isLoading) {
@@ -340,9 +384,7 @@ export default function DocumentPage() {
                 onChange={(e) => setTitle(e.target.value)}
                 onBlur={handleTitleCommit}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.currentTarget.blur();
-                  }
+                  if (e.key === "Enter") e.currentTarget.blur();
                 }}
                 maxLength={200}
                 className="w-full bg-transparent text-3xl font-bold tracking-tight outline-none placeholder:text-muted-foreground/60"
@@ -362,15 +404,46 @@ export default function DocumentPage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {!isTrashed ? (
+          {!isTrashed && doc.type === "board" && collab.doc ? (
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label="Version history"
-              onClick={() => setVersionsOpen(true)}
+              aria-label="Export CSV"
+              onClick={handleExportBoardCSV}
             >
-              <History className="size-4" />
+              <Download className="size-4" />
             </Button>
+          ) : null}
+          {!isTrashed ? (
+            <>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Comments"
+                onClick={() => {
+                  setCommentAnchor(undefined);
+                  setCommentsOpen(true);
+                }}
+              >
+                <MessageSquare className="size-4" />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Activity feed"
+                onClick={() => setActivityOpen(true)}
+              >
+                <Activity className="size-4" />
+              </Button>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Version history"
+                onClick={() => setVersionsOpen(true)}
+              >
+                <History className="size-4" />
+              </Button>
+            </>
           ) : null}
           <Button
             size="icon-sm"
@@ -411,6 +484,25 @@ export default function DocumentPage() {
               peers={collab.peers}
               onLocalChange={collab.notifyTyping}
               onActiveCardChange={collab.setActiveCardId}
+              commentCounts={commentCounts}
+              renderCardComments={(cardId) => (
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-muted-foreground">
+                    {commentCounts[cardId] ?? 0} open comment thread(s)
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      setCommentAnchor(cardId);
+                      setCommentsOpen(true);
+                    }}
+                  >
+                    <MessageSquare className="size-3" />
+                    Open comments
+                  </Button>
+                </div>
+              )}
             />
           ) : (
             <CollaborativeDocEditor
@@ -423,6 +515,7 @@ export default function DocumentPage() {
               }}
               editable={editable}
               role={detail.role}
+              docTitle={doc.title}
               onLocalChange={collab.notifyTyping}
             />
           )
@@ -451,6 +544,7 @@ export default function DocumentPage() {
           <CardContent />
         </Card>
       )}
+
       <VersionsPanel
         open={versionsOpen}
         onOpenChange={setVersionsOpen}
@@ -459,6 +553,34 @@ export default function DocumentPage() {
         ydoc={collab.doc}
         editable={editable}
       />
+
+      <CommentsPanel
+        open={commentsOpen}
+        onOpenChange={setCommentsOpen}
+        docId={doc.id}
+        role={detail.role}
+        currentUserId={collabUser?.id ?? ""}
+        members={membersQuery.data ?? []}
+        defaultAnchorId={commentAnchor}
+        highlightedThreadId={threadParam}
+      />
+
+      <ActivityPanel open={activityOpen} onOpenChange={setActivityOpen} docId={doc.id} />
     </div>
+  );
+}
+
+export default function DocumentPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="mx-auto w-full max-w-3xl space-y-6 p-6 md:p-12">
+          <Skeleton className="h-10 w-64" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
+      }
+    >
+      <DocumentPageInner />
+    </React.Suspense>
   );
 }

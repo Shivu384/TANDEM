@@ -32,6 +32,7 @@ type Options struct {
 	SendBufferSize  int
 	RateLimitBurst  int
 	RateLimitPerSec float64
+	OnDocUpdated    func(ctx context.Context, docID, userID uuid.UUID)
 }
 
 // DefaultOptions returns production defaults matching docs/SPEC.md.
@@ -535,6 +536,9 @@ func (c *client) handleSync(ctx context.Context, parsed ParsedMessage) {
 		}); err != nil {
 			c.hub.logger.Error("ws_append_update_failed", "doc_id", c.room.docID, "user_id", c.userID, "error", err)
 			return
+		}
+		if c.hub.opts.OnDocUpdated != nil {
+			go c.hub.opts.OnDocUpdated(context.Background(), c.room.docID, c.userID)
 		}
 
 		outbound := EncodeSyncUpdate(parsed.Payload)

@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 )
 
 // DocStore defines the minimal persistence interface used by the opaque relay.
@@ -23,6 +24,7 @@ type DocStore interface {
 
 // Options configures heartbeat, limits, and buffering for the realtime hub.
 type Options struct {
+	InstanceID      string
 	PingInterval    time.Duration
 	PongTimeout     time.Duration
 	MaxMissedPongs  int
@@ -35,6 +37,7 @@ type Options struct {
 // DefaultOptions returns production defaults matching docs/SPEC.md.
 func DefaultOptions() Options {
 	return Options{
+		InstanceID:      uuid.NewString(),
 		PingInterval:    20 * time.Second,
 		PongTimeout:     10 * time.Second,
 		MaxMissedPongs:  2,
@@ -47,6 +50,9 @@ func DefaultOptions() Options {
 
 func (o Options) withDefaults() Options {
 	d := DefaultOptions()
+	if o.InstanceID == "" {
+		o.InstanceID = d.InstanceID
+	}
 	if o.PingInterval <= 0 {
 		o.PingInterval = d.PingInterval
 	}
@@ -71,12 +77,13 @@ func (o Options) withDefaults() Options {
 	return o
 }
 
-// Hub manages per-document rooms on a single API instance.
+// Hub manages per-document rooms and optional Redis pub/sub fan-out across API replicas.
 type Hub struct {
 	store   DocStore
 	logger  *slog.Logger
 	metrics *Metrics
 	opts    Options
+	bus     *RedisBus
 
 	mu    sync.RWMutex
 	rooms map[uuid.UUID]*room
@@ -84,15 +91,47 @@ type Hub struct {
 
 // NewHub constructs a Hub with the given store, logger, metrics, and options.
 func NewHub(store DocStore, logger *slog.Logger, metrics *Metrics, opts Options) *Hub {
+	return NewHubWithRedis(store, nil, logger, metrics, opts)
+}
+
+// NewHubWithRedis constructs a Hub with Redis pub/sub cross-instance fan-out.
+func NewHubWithRedis(store DocStore, rdb *redis.Client, logger *slog.Logger, metrics *Metrics, opts Options) *Hub {
 	if metrics == nil {
 		metrics = NewMetrics(nil)
 	}
-	return &Hub{
+	opts = opts.withDefaults()
+	h := &Hub{
 		store:   store,
 		logger:  logger,
 		metrics: metrics,
-		opts:    opts.withDefaults(),
+		opts:    opts,
 		rooms:   make(map[uuid.UUID]*room),
+	}
+	if rdb != nil {
+		h.bus = NewRedisBus(rdb, opts.InstanceID, logger, metrics, h.handleRemoteMessage)
+	}
+	return h
+}
+
+// InstanceID returns the unique identifier for this hub instance.
+func (h *Hub) InstanceID() string {
+	return h.opts.InstanceID
+}
+
+// handleRemoteMessage broadcasts updates received from another API replica via Redis pub/sub
+// to all local clients in that room (without persisting again).
+func (h *Hub) handleRemoteMessage(docID uuid.UUID, msg PubSubMessage) {
+	h.mu.RLock()
+	r := h.rooms[docID]
+	h.mu.RUnlock()
+	if r == nil {
+		return
+	}
+	switch msg.Type {
+	case PubSubSyncUpdate:
+		r.broadcast(msg.Payload, "sync_update", nil, h.metrics)
+	case PubSubAwareness:
+		r.broadcast(msg.Payload, "awareness", nil, h.metrics)
 	}
 }
 
@@ -213,6 +252,7 @@ func (c *client) drainAwareness() []AwarenessEntry {
 func (h *Hub) joinRoom(docID uuid.UUID, c *client) *room {
 	h.mu.Lock()
 	r, ok := h.rooms[docID]
+	firstClient := false
 	if !ok {
 		r = &room{
 			docID:   docID,
@@ -220,6 +260,7 @@ func (h *Hub) joinRoom(docID uuid.UUID, c *client) *room {
 		}
 		h.rooms[docID] = r
 		h.metrics.ActiveRooms.Set(float64(len(h.rooms)))
+		firstClient = true
 	}
 	c.room = r
 	r.mu.Lock()
@@ -227,6 +268,10 @@ func (h *Hub) joinRoom(docID uuid.UUID, c *client) *room {
 	r.mu.Unlock()
 	h.mu.Unlock()
 	h.metrics.ActiveConnections.Inc()
+	// Subscribe to Redis doc channel when the first local client joins this room.
+	if firstClient && h.bus != nil {
+		h.bus.Subscribe(docID)
+	}
 	return r
 }
 
@@ -239,6 +284,7 @@ func (h *Hub) leaveRoom(r *room, c *client) {
 	h.metrics.ActiveConnections.Dec()
 
 	if empty {
+		removedRoom := false
 		h.mu.Lock()
 		// Re-check emptiness under hub lock to avoid racing with a concurrent join.
 		r.mu.RLock()
@@ -247,8 +293,13 @@ func (h *Hub) leaveRoom(r *room, c *client) {
 		if stillEmpty && h.rooms[r.docID] == r {
 			delete(h.rooms, r.docID)
 			h.metrics.ActiveRooms.Set(float64(len(h.rooms)))
+			removedRoom = true
 		}
 		h.mu.Unlock()
+		// Unsubscribe from Redis doc channel when the last local client leaves.
+		if removedRoom && h.bus != nil {
+			h.bus.Unsubscribe(r.docID)
+		}
 	}
 }
 
@@ -284,10 +335,13 @@ func (h *Hub) ServeClient(ctx context.Context, conn *websocket.Conn, docID, user
 
 	defer func() {
 		c.close(websocket.StatusNormalClosure, "")
-		// Broadcast awareness removal before removing client from room.
+		// Broadcast awareness removal locally AND publish to Redis for other replicas.
 		if removed := c.drainAwareness(); len(removed) > 0 {
 			frame := EncodeAwarenessRemoval(removed)
 			r.broadcast(frame, "awareness", c, h.metrics)
+			if h.bus != nil {
+				_ = h.bus.Publish(context.Background(), docID, PubSubAwareness, frame)
+			}
 		}
 		h.leaveRoom(r, c)
 		wg.Wait()
@@ -432,8 +486,11 @@ func (c *client) handleMessage(ctx context.Context, raw []byte) {
 			return
 		}
 		c.trackAwareness(entries)
-		// Relay raw awareness bytes to everyone else in the room. Never persist awareness.
+		// Relay raw awareness bytes to local peers and fan out via Redis. Never persist awareness.
 		c.room.broadcast(raw, "awareness", c, c.hub.metrics)
+		if c.hub.bus != nil {
+			_ = c.hub.bus.Publish(ctx, c.room.docID, PubSubAwareness, raw)
+		}
 	default:
 		// Ignore unsupported extension frames (e.g., queryAwareness) safely.
 		c.hub.metrics.MessagesIn.WithLabelValues("other").Inc()
@@ -482,12 +539,19 @@ func (c *client) handleSync(ctx context.Context, parsed ParsedMessage) {
 
 		outbound := EncodeSyncUpdate(parsed.Payload)
 		c.room.broadcast(outbound, "sync_update", c, c.hub.metrics)
+		// Only the receiving instance persisted the update; publish to fan out to other replicas.
+		if c.hub.bus != nil {
+			_ = c.hub.bus.Publish(ctx, c.room.docID, PubSubSyncUpdate, outbound)
+		}
 	}
 }
 
 // Shutdown drains all connected clients with WebSocket close code 1012 (Service Restart)
-// so clients automatically reconnect to another instance.
+// and closes Redis subscriptions so clients automatically reconnect to another instance.
 func (h *Hub) Shutdown(_ context.Context) {
+	if h.bus != nil {
+		h.bus.Close()
+	}
 	h.mu.RLock()
 	clients := make([]*client, 0)
 	for _, r := range h.rooms {

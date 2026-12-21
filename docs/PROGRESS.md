@@ -177,3 +177,65 @@ The Go server (`services/api/internal/realtime/`) speaks the `y-websocket` binar
 - `node --test apps/web/src/lib/kanban-model.test.mjs` — 3/3 passed.
 - `apps/web`: `npm run typecheck` and `npm run lint` — passed with 0 errors.
 - Pending (Docker stopped per earlier instruction): live two-window browser check.
+
+---
+
+## Phase 6 (Horizontal Scaling Across 3 Instances) Details
+
+### Architecture
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    C1["Browser A"]
+    C2["Browser B"]
+    C3["Browser C"]
+  end
+
+  LB["nginx (round-robin, NO sticky sessions, WS upgrade + SSE unbuffered)"]
+
+  subgraph API["API Cluster (3 Replicas)"]
+    A1["api-1 (instanceId=1)"]
+    A2["api-2 (instanceId=2)"]
+    A3["api-3 (instanceId=3)"]
+  end
+
+  R[("Redis 7 Pub/Sub\ndoc:<docId> & user:<userId>")]
+  PG[("PostgreSQL 16\ndoc_updates / doc_snapshots")]
+
+  C1 --> LB
+  C2 --> LB
+  C3 --> LB
+  LB --> A1
+  LB --> A2
+  LB --> A3
+
+  A1 <-->|"subscribe on 1st join\nunsubscribe on last leave\nignore own instanceId"| R
+  A2 <--> R
+  A3 <--> R
+
+  A1 -->|"persist ONLY on receiving instance"| PG
+  A2 --> PG
+  A3 --> PG
+```
+
+### What Was Built
+
+- **Redis pub/sub bus (`services/api/internal/realtime/redis_bus.go`)**:
+  - Per-document channel `doc:<docId>`; subscribes on first local client join and unsubscribes on last local client leave.
+  - JSON envelope `{ instanceId, type, payload }` (`sync_update`, `awareness`, `event`); each instance ignores messages carrying its own `instanceId`.
+  - Automatic reconnect + resubscribe with exponential backoff on Redis disconnects, structured logs, and Prometheus metrics (`tandem_redis_publish_duration_seconds`, `tandem_redis_reconnects_total`, `tandem_redis_errors_total`, `tandem_redis_messages_received_total`).
+- **Hub integration (`services/api/internal/realtime/hub.go`)**:
+  - Only the receiving instance persists opaque update bytes to `doc_updates`, then broadcasts locally and publishes to Redis. Other replicas only broadcast to local clients.
+  - Awareness updates and disconnect removals are fanned out across instances too.
+- **Drain & graceful shutdown (`services/api/internal/server/server.go`, `cmd/api/main.go`)**:
+  - Added `BeginDrain()` / `IsDraining()` atomic flag. On `SIGTERM`/`SIGINT`, `/readyz` flips immediately to `503 draining`, active WebSocket connections close with code `1012` (`StatusServiceRestart`), and HTTP server shuts down cleanly.
+- **3-replica nginx infra (`infra/nginx/nginx.conf`, `infra/docker-compose.yml`)**:
+  - `api` runs with `deploy.replicas: 3` behind `nginx:1.27-alpine` on port `8080` using Docker embedded DNS round-robin with NO sticky sessions, WebSocket `Upgrade` headers, and unbuffered SSE proxy settings.
+- **Tests**:
+  - `services/api/internal/server/scaling_test.go`: two server instances converging over Redis pub/sub, awareness + removal fan-out, `/readyz` `503` while draining, and `1012` close code.
+  - `bench/harness/scaling.test.mjs`: live Docker replica `docker kill` failover harness (`RUN_DOCKER_KILL=true npm test`).
+
+### Verification Notes
+
+- Pending (Docker stopped per earlier instruction): `go test` on `scaling_test.go` and `RUN_DOCKER_KILL=true node --test bench/harness/scaling.test.mjs`.

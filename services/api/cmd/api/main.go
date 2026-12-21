@@ -81,7 +81,10 @@ func main() {
 	}()
 
 	<-ctx.Done()
-	logger.Info("api_shutting_down")
+	logger.Info("api_shutting_down", "instance_id", srvImpl.Hub().InstanceID())
+
+	// Flip /readyz to 503 immediately so the load balancer stops routing new requests here.
+	srvImpl.BeginDrain()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

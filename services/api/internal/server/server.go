@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/Shivu384/TANDEM/services/api/internal/auth"
@@ -25,15 +26,16 @@ import (
 
 // Server wires HTTP routes to database, Redis, auth, RBAC, and realtime dependencies.
 type Server struct {
-	cfg     *config.Config
-	logger  *slog.Logger
-	pool    *pgxpool.Pool
-	queries *db.Queries
-	redis   *redis.Client
-	authRdb *auth.RedisStore
-	tokens  *auth.TokenManager
-	hub     *realtime.Hub
-	reg     *prometheus.Registry
+	cfg      *config.Config
+	logger   *slog.Logger
+	pool     *pgxpool.Pool
+	queries  *db.Queries
+	redis    *redis.Client
+	authRdb  *auth.RedisStore
+	tokens   *auth.TokenManager
+	hub      *realtime.Hub
+	reg      *prometheus.Registry
+	draining atomic.Bool
 }
 
 // New constructs a Server instance.
@@ -65,9 +67,19 @@ func NewWithOptions(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool,
 		redis:   rdb,
 		authRdb: authRdb,
 		tokens:  auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL),
-		hub:     realtime.NewHub(store, logger, metrics, wsOpts),
+		hub:     realtime.NewHubWithRedis(store, rdb, logger, metrics, wsOpts),
 		reg:     reg,
 	}
+}
+
+// BeginDrain marks this instance as draining so /readyz fails immediately during graceful shutdown.
+func (s *Server) BeginDrain() {
+	s.draining.Store(true)
+}
+
+// IsDraining reports whether this instance is currently draining.
+func (s *Server) IsDraining() bool {
+	return s.draining.Load()
 }
 
 // Hub returns the realtime WebSocket hub for graceful shutdown and inspection.
@@ -175,6 +187,10 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if s.draining.Load() {
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, "draining", "Instance is shutting down", nil)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 

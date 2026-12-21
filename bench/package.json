@@ -1,0 +1,17 @@
+{
+  "name": "@tandem/bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "editors": "node editors/index.mjs",
+    "connections": "node connections/index.mjs",
+    "failover": "FAILOVER_KILL_REPLICA=true node connections/index.mjs",
+    "snapshot": "node snapshot/index.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.33"
+  }
+}

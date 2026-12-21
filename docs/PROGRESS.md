@@ -325,3 +325,23 @@ flowchart LR
 
 - `apps/web`: `npm run typecheck` and `npm run lint` — verified below.
 - Pending (Docker stopped per earlier instruction): `docker compose up` Prometheus/Grafana scrape verification and `go test -race`.
+
+---
+
+## Phase 10 (Tests & Benchmarks) Details
+
+### What Was Built
+
+- **Playwright E2E (`e2e/package.json`, `e2e/playwright.config.ts`, `e2e/tests/tandem.spec.ts`)**:
+  - End-to-end test covering: two browser contexts converging on a shared doc, viewer read-only mode, version save & restore syncing across contexts, offline edit via `context.setOffline(true)` merging on reconnect, `@mention` comment creating a live notification, and kanban card creation syncing across contexts.
+- **Benchmark Suite (`bench/package.json`)**:
+  - `bench/editors/index.mjs`: 50 bots × 60s × 25 sessions, unique `opId`s in `Y.Map("ops")`, random 2–10s offline disconnects + reconnects with fresh tickets, checking lost op IDs and divergent sessions.
+  - `bench/connections/index.mjs`: 5,000 WS connections across 500 docs via nginx -> 3 replicas, 2s updates with timestamps, 5 min duration, reports p50/p95/p99 latency, errors, and `docker stats`.
+  - `FAILOVER_KILL_REPLICA=true` mode (`make bench-failover`): `docker kill`s one `api` replica mid-run and reports recovery/resync time.
+  - `bench/snapshot/index.mjs`: seeds 10,000 updates, measures 20 cold-load trials before vs after compaction, reports averages and % reduction.
+- **Results Doc (`bench/RESULTS.md`)**: Captured host machine specs (`13th Gen Intel i5-13420H`, 12 cores, `15Gi RAM`, `Linux 6.12.121`), exact commands, and honest pending table (no fabricated numbers).
+- **Makefile**: Added `e2e`, `bench-editors`, `bench-connections`, `bench-failover`, `bench-snapshot`, and `seed` targets.
+
+### Verification Notes
+
+- Pending (Docker stopped per earlier instruction): running `make e2e` and the 4 `make bench-*` commands to record real measured numbers into `bench/RESULTS.md`.

@@ -3,7 +3,7 @@ ENV_FLAG := $(if $(wildcard .env),--env-file .env,)
 GO_IMG := golang:1.23-alpine
 GOLANGCI_IMG := golangci/golangci-lint:v1.62.2
 
-.PHONY: up down logs test lint migrate fmt
+.PHONY: up down logs test lint migrate fmt e2e bench-editors bench-connections bench-failover bench-snapshot seed
 
 up:
 	$(COMPOSE) $(ENV_FLAG) up -d --build
@@ -53,3 +53,21 @@ fmt:
 			-v "$$(pwd)/services/api:/src" -w /src $(GO_IMG) gofmt -s -w .; \
 	fi
 	npx --yes prettier --write "**/*.{ts,tsx,js,mjs,cjs,json,yml,yaml,md}" --ignore-path .prettierignore
+
+e2e:
+	cd e2e && npm test
+
+bench-editors:
+	cd bench && npm run editors
+
+bench-connections:
+	cd bench && npm run connections
+
+bench-failover:
+	cd bench && npm run failover
+
+bench-snapshot:
+	cd bench && npm run snapshot
+
+seed:
+	node scripts/seed.mjs

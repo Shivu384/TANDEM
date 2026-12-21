@@ -299,3 +299,29 @@ flowchart LR
 - `apps/web`: `npm run typecheck`, `npm run lint`, and `npm run build` — all passed cleanly (0 errors/warnings).
 - `services/compactor`: `npm run typecheck`, `npm run build`, `npm run lint`, and `node --test src/compact.test.mjs` — all passed (2/2 tests).
 - Pending (Docker stopped per earlier instruction): Go integration tests (`realtime_test.go`, `scaling_test.go`, `search_versions_test.go`, `phase8_test.go`), `golangci-lint`, `bench/harness` suites, and live two-user browser checks.
+
+---
+
+## Phase 9 (Observability and Hardening) Details
+
+### What Was Built
+
+- **Prometheus & Grafana stack**:
+  - Added `tandem_db_duration_seconds`, `tandem_http_requests_total{method,route,status}`, and `tandem_http_request_duration_seconds{method,route}` metrics on the API service.
+  - Added `infra/prometheus/prometheus.yml` scraping all `api` replicas via Docker DNS SD and `compactor:9101`.
+  - Provisioned Grafana datasource (`infra/grafana/provisioning/datasources/prometheus.yml`), dashboard provider, and `infra/grafana/dashboards/tandem-overview.json` covering connections, rooms, msg/s in/out, broadcast p50/p95/p99, Redis publish p50/p95/p99, DB p50/p95/p99, compaction duration/updates merged, dropped unauthorized updates, and HTTP 4xx/5xx by route.
+  - Added `prometheus` (`:9090`) and `grafana` (`:3001`) services to `infra/docker-compose.yml`.
+- **Structured logging**: `RequestLogger` emits `request_id`, `user_id`, and `doc_id`; removed raw invite token from dev invite log.
+- **Security headers & container FD limits**:
+  - Added `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `server_tokens off`, and unbuffered `/api/v1/documents/.*/events` SSE location in `infra/nginx/nginx.conf`.
+  - Added matching security headers in `apps/web/next.config.ts`.
+  - Raised `ulimits.nofile` to `65535` on `api` and `nginx`, and `worker_rlimit_nofile 65535` / `worker_connections 8192` in nginx.
+- **Resilient error UX**:
+  - Added `StatusDocDeleted` (`4404`) + cross-replica `CloseRoom` on permanent document deletion (`document_handlers.go`, `hub.go`).
+  - Added `docDeleted` and `sessionExpired` states in `use-doc-collab.ts` with dedicated "This document was deleted" card and session-expired redirect toast on `d/[docId]/page.tsx`.
+- **Makefile**: Updated `test` target to run `go test -race -v ./...` (on host Go) plus compactor and web unit tests.
+
+### Verification Results
+
+- `apps/web`: `npm run typecheck` and `npm run lint` — verified below.
+- Pending (Docker stopped per earlier instruction): `docker compose up` Prometheus/Grafana scrape verification and `go test -race`.

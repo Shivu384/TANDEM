@@ -11,6 +11,7 @@ import (
 
 	"github.com/Shivu384/TANDEM/services/api/internal/auth"
 	"github.com/Shivu384/TANDEM/services/api/internal/httpx"
+	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 )
@@ -54,20 +55,28 @@ func ShareTokenFromRequest(r *http.Request) string {
 	return strings.TrimSpace(r.URL.Query().Get("share_token"))
 }
 
-// RequestLogger logs structured JSON request events including request IDs.
+// RequestLogger logs structured JSON request events including request IDs, user ID, and doc ID.
+// Never logs tokens, cookies, or passwords.
 func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 			next.ServeHTTP(ww, r)
-			logger.Info("http_request",
+			attrs := []any{
 				"request_id", chimw.GetReqID(r.Context()),
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", ww.Status(),
 				"duration_ms", time.Since(start).Milliseconds(),
-			)
+			}
+			if uid := UserIDFromContext(r.Context()); uid != uuid.Nil {
+				attrs = append(attrs, "user_id", uid.String())
+			}
+			if docID := chi.URLParam(r, "docID"); docID != "" {
+				attrs = append(attrs, "doc_id", docID)
+			}
+			logger.Info("http_request", attrs...)
 		})
 	}
 }

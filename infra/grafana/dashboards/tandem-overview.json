@@ -1,0 +1,142 @@
+{
+  "uid": "tandem-overview",
+  "title": "Tandem Overview",
+  "tags": ["tandem", "realtime", "yjs"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Active WebSocket Connections",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum(tandem_ws_active_connections)", "legendFormat": "total" }]
+    },
+    {
+      "id": 2,
+      "title": "Active Rooms",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 0 },
+      "targets": [{ "expr": "sum(tandem_ws_active_rooms)", "legendFormat": "rooms" }]
+    },
+    {
+      "id": 3,
+      "title": "Dropped Unauthorized Updates / s",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(rate(tandem_ws_dropped_unauthorized_updates_total[1m]))",
+          "legendFormat": "dropped/s"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "WebSocket Messages In / Out (msg/s)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+      "targets": [
+        {
+          "expr": "sum by (type) (rate(tandem_ws_messages_in_total[1m]))",
+          "legendFormat": "in {{type}}"
+        },
+        {
+          "expr": "sum by (type) (rate(tandem_ws_messages_out_total[1m]))",
+          "legendFormat": "out {{type}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Broadcast Latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(tandem_ws_broadcast_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tandem_ws_broadcast_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(tandem_ws_broadcast_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Redis Publish Latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(tandem_redis_publish_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tandem_redis_publish_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(tandem_redis_publish_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "DB Operation Latency (p50 / p95 / p99)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(tandem_db_duration_seconds_bucket[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tandem_db_duration_seconds_bucket[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(tandem_db_duration_seconds_bucket[5m])))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Compaction Duration (p95) & Updates Merged",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(tandem_compactor_duration_seconds_bucket[5m])))",
+          "legendFormat": "duration p95"
+        },
+        {
+          "expr": "sum(rate(tandem_compactor_updates_merged_total[5m]))",
+          "legendFormat": "updates merged/s"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "HTTP Errors by Route (4xx / 5xx)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "targets": [
+        {
+          "expr": "sum by (route, status) (rate(tandem_http_requests_total{status=~\"[45].*\"}[5m]))",
+          "legendFormat": "{{route}} ({{status}})"
+        }
+      ]
+    }
+  ]
+}

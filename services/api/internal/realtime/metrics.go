@@ -16,6 +16,7 @@ type Metrics struct {
 	RedisReconnects            prometheus.Counter
 	RedisErrors                prometheus.Counter
 	RedisMessagesReceived      *prometheus.CounterVec
+	DBDuration                 prometheus.Histogram
 }
 
 // NewMetrics constructs and registers realtime metrics on the provided registerer.

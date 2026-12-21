@@ -16,13 +16,13 @@ logs:
 
 test:
 	@if command -v go >/dev/null 2>&1; then \
-		cd services/api && go test ./...; \
+		cd services/api && go test -race -v ./...; \
 	else \
 		docker run --rm -u "$$(id -u):$$(id -g)" -e GOCACHE=/tmp/go-cache -e GOMODCACHE=/tmp/go-mod \
 			-v "$$(pwd)/services/api:/src" -w /src $(GO_IMG) go test -v ./...; \
 	fi
-	cd services/compactor && npm run typecheck && npm run build
-	cd apps/web && npm run typecheck
+	cd services/compactor && npm run typecheck && npm run build && node --test src/compact.test.mjs
+	cd apps/web && npm run typecheck && node --test src/lib/kanban-model.test.mjs src/lib/export-utils.test.mjs
 
 lint:
 	@if command -v golangci-lint >/dev/null 2>&1; then \

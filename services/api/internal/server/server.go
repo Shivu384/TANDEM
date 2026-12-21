@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -34,8 +35,10 @@ type Server struct {
 	authRdb  *auth.RedisStore
 	tokens   *auth.TokenManager
 	hub      *realtime.Hub
-	reg      *prometheus.Registry
-	draining atomic.Bool
+	reg          *prometheus.Registry
+	httpRequests *prometheus.CounterVec
+	httpDuration *prometheus.HistogramVec
+	draining     atomic.Bool
 }
 
 // New constructs a Server instance.
@@ -65,16 +68,29 @@ func NewWithOptions(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool,
 			}
 		}
 	}
+	httpRequests := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "tandem_http_requests_total",
+		Help: "Total HTTP requests by route pattern, method, and status code.",
+	}, []string{"method", "route", "status"})
+	httpDuration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "tandem_http_request_duration_seconds",
+		Help:    "HTTP request latency distribution by route pattern and method.",
+		Buckets: prometheus.DefBuckets,
+	}, []string{"method", "route"})
+	reg.MustRegister(httpRequests, httpDuration)
+
 	return &Server{
-		cfg:     cfg,
-		logger:  logger,
-		pool:    pool,
-		queries: q,
-		redis:   rdb,
-		authRdb: authRdb,
-		tokens:  auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL),
-		hub:     realtime.NewHubWithRedis(store, rdb, logger, metrics, wsOpts),
-		reg:     reg,
+		cfg:          cfg,
+		logger:       logger,
+		pool:         pool,
+		queries:      q,
+		redis:        rdb,
+		authRdb:      authRdb,
+		tokens:       auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL),
+		hub:          realtime.NewHubWithRedis(store, rdb, logger, metrics, wsOpts),
+		reg:          reg,
+		httpRequests: httpRequests,
+		httpDuration: httpDuration,
 	}
 }
 
@@ -105,6 +121,21 @@ func (s *Server) Router() http.Handler {
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
 	r.Use(mw.RequestLogger(s.logger))
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			start := time.Now()
+			ww := chimw.NewWrapResponseWriter(w, req.ProtoMajor)
+			next.ServeHTTP(ww, req)
+			routePattern := req.URL.Path
+			if rc := chi.RouteContext(req.Context()); rc != nil {
+				if p := rc.RoutePattern(); p != "" {
+					routePattern = p
+				}
+			}
+			s.httpRequests.WithLabelValues(req.Method, routePattern, strconv.Itoa(ww.Status())).Inc()
+			s.httpDuration.WithLabelValues(req.Method, routePattern).Observe(time.Since(start).Seconds())
+		})
+	})
 	r.Use(mw.Recoverer(s.logger))
 	r.Use(mw.CORS(s.cfg.CORSAllowedOrigins))
 	r.Use(mw.CSRF(csrfExemptNoCookie))

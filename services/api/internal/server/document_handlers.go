@@ -14,6 +14,7 @@ import (
 	"github.com/Shivu384/TANDEM/services/api/internal/httpx"
 	mw "github.com/Shivu384/TANDEM/services/api/internal/middleware"
 	"github.com/Shivu384/TANDEM/services/api/internal/rbac"
+	"github.com/Shivu384/TANDEM/services/api/internal/realtime"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -486,6 +487,8 @@ func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusInternalServerError, "internal_error", "Failed to delete document", nil)
 		return
 	}
+	s.hub.CloseRoom(docID, realtime.StatusDocDeleted, "document deleted")
+	s.publishDocEvent(r.Context(), docID, map[string]any{"event": "doc_deleted", "doc_id": docID.String()})
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 

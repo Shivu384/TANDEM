@@ -249,6 +249,27 @@ function DocumentPageInner() {
     toast.success("Board exported as CSV");
   }
 
+  React.useEffect(() => {
+    if (collab.sessionExpired) {
+      toast.error("Your session has expired. Please sign in again.");
+      router.replace(`/login?next=/w/${workspaceId}/d/${docId}`);
+    }
+  }, [collab.sessionExpired, router, workspaceId, docId]);
+
+  if (collab.docDeleted) {
+    return (
+      <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-4 p-12 text-center">
+        <h1 className="text-lg font-semibold">This document was deleted</h1>
+        <p className="text-sm text-muted-foreground">
+          Another collaborator permanently deleted this page while it was open.
+        </p>
+        <Button variant="outline" onClick={() => router.push(`/w/${workspaceId}`)}>
+          Back to workspace
+        </Button>
+      </div>
+    );
+  }
+
   if (docQuery.isLoading) {
     return (
       <div className="mx-auto w-full max-w-3xl space-y-6 p-6 md:p-12">

@@ -471,11 +471,11 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if s.cfg.IsDev() {
-		s.logger.Info("dev_invite_link",
+		s.logger.Info("dev_invite_created",
 			"workspace_id", wsID,
+			"invite_id", inv.ID,
 			"email", req.Email,
 			"role", role,
-			"invite_url", inviteURL,
 			"expires_at", expiresAt,
 		)
 	}

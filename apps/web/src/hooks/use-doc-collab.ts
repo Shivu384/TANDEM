@@ -4,7 +4,7 @@ import * as React from "react";
 import * as Y from "yjs";
 import { IndexeddbPersistence } from "y-indexeddb";
 import { WebsocketProvider } from "y-websocket";
-import { api, WS_BASE_URL } from "@/lib/api";
+import { api, ApiError, WS_BASE_URL } from "@/lib/api";
 import { getUserColor } from "@/lib/collab-colors";
 import type { CollabPeer, ConnectionState } from "@/components/collab/collab-context";
 
@@ -28,6 +28,8 @@ export interface DocCollabSession {
   userColor: string;
   notifyTyping: () => void;
   setActiveCardId: (cardId: string | null) => void;
+  docDeleted: boolean;
+  sessionExpired: boolean;
 }
 
 /**
@@ -46,6 +48,8 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
   const [status, setStatus] = React.useState<ConnectionState>("syncing");
   const [localReady, setLocalReady] = React.useState(false);
   const [peers, setPeers] = React.useState<CollabPeer[]>([]);
+  const [docDeleted, setDocDeleted] = React.useState(false);
+  const [sessionExpired, setSessionExpired] = React.useState(false);
 
   const providerRef = React.useRef<WebsocketProvider | null>(null);
   const typingTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,8 +144,18 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
         wsProvider.params = { ticket };
         // y-websocket sets shouldConnect=true on connect(); we intercept disconnect to fetch a new ticket.
         wsProvider.connect();
-      } catch {
+      } catch (err) {
         if (disposed) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setSessionExpired(true);
+          setStatus("offline");
+          return;
+        }
+        if (err instanceof ApiError && err.status === 404) {
+          setDocDeleted(true);
+          setStatus("offline");
+          return;
+        }
         setStatus("offline");
         scheduleReconnect();
       } finally {
@@ -201,6 +215,15 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
         setStatus("syncing");
       }
     };
+    const handleConnectionClose = (event: CloseEvent | null) => {
+      if (disposed || !event) return;
+      if (event.code === 4404) {
+        wsProvider.shouldConnect = false;
+        setDocDeleted(true);
+        setStatus("offline");
+        clearReconnectTimer();
+      }
+    };
     const handleOnline = () => {
       attempt = 0;
       clearReconnectTimer();
@@ -216,6 +239,7 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
     idb.once("synced", handleIdbSynced);
     wsProvider.on("status", handleStatus);
     wsProvider.on("sync", handleSync);
+    wsProvider.on("connection-close", handleConnectionClose);
     wsProvider.awareness.on("change", readPeers);
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
@@ -240,6 +264,7 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
       idb.off("synced", handleIdbSynced);
       wsProvider.off("status", handleStatus);
       wsProvider.off("sync", handleSync);
+      wsProvider.off("connection-close", handleConnectionClose);
       wsProvider.awareness.off("change", readPeers);
       wsProvider.shouldConnect = false;
       wsProvider.destroy();
@@ -258,6 +283,8 @@ export function useCollabDoc({ docId, user, enabled }: UseDocCollabInput): DocCo
     userColor,
     notifyTyping,
     setActiveCardId,
+    docDeleted,
+    sessionExpired,
   };
 }
 

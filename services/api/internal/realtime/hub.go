@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
@@ -119,9 +120,23 @@ func (h *Hub) InstanceID() string {
 	return h.opts.InstanceID
 }
 
+const (
+	// StatusDocDeleted is a custom WebSocket close code (4404) signaling permanent document deletion.
+	StatusDocDeleted websocket.StatusCode = 4404
+)
+
 // handleRemoteMessage broadcasts updates received from another API replica via Redis pub/sub
 // to all local clients in that room (without persisting again).
 func (h *Hub) handleRemoteMessage(docID uuid.UUID, msg PubSubMessage) {
+	if msg.Type == PubSubEvent {
+		var ev struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal(msg.Payload, &ev); err == nil && ev.Event == "doc_deleted" {
+			h.CloseRoom(docID, StatusDocDeleted, "document deleted")
+		}
+		return
+	}
 	h.mu.RLock()
 	r := h.rooms[docID]
 	h.mu.RUnlock()
@@ -133,6 +148,27 @@ func (h *Hub) handleRemoteMessage(docID uuid.UUID, msg PubSubMessage) {
 		r.broadcast(msg.Payload, "sync_update", nil, h.metrics)
 	case PubSubAwareness:
 		r.broadcast(msg.Payload, "awareness", nil, h.metrics)
+	}
+}
+
+// CloseRoom closes all local WebSocket clients attached to docID with the provided close code and reason.
+func (h *Hub) CloseRoom(docID uuid.UUID, code websocket.StatusCode, reason string) {
+	h.mu.RLock()
+	r := h.rooms[docID]
+	if r == nil {
+		h.mu.RUnlock()
+		return
+	}
+	r.mu.RLock()
+	clients := make([]*client, 0, len(r.clients))
+	for c := range r.clients {
+		clients = append(clients, c)
+	}
+	r.mu.RUnlock()
+	h.mu.RUnlock()
+
+	for _, c := range clients {
+		c.close(code, reason)
 	}
 }
 
@@ -530,11 +566,14 @@ func (c *client) handleSync(ctx context.Context, parsed ParsedMessage) {
 		}
 
 		// Persist opaque bytes directly to doc_updates without decoding Yjs document content.
-		if _, err := c.hub.store.AppendDocUpdate(ctx, db.AppendDocUpdateParams{
+		dbStart := time.Now()
+		_, dbErr := c.hub.store.AppendDocUpdate(ctx, db.AppendDocUpdateParams{
 			DocID: c.room.docID,
 			Data:  parsed.Payload,
-		}); err != nil {
-			c.hub.logger.Error("ws_append_update_failed", "doc_id", c.room.docID, "user_id", c.userID, "error", err)
+		})
+		c.hub.metrics.DBDuration.Observe(time.Since(dbStart).Seconds())
+		if dbErr != nil {
+			c.hub.logger.Error("ws_append_update_failed", "doc_id", c.room.docID, "user_id", c.userID, "error", dbErr)
 			return
 		}
 		if c.hub.opts.OnDocUpdated != nil {

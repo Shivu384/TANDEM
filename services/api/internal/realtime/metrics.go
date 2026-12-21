@@ -73,6 +73,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "tandem_redis_messages_received_total",
 			Help: "Total remote Redis pub/sub messages received by type.",
 		}, []string{"type"}),
+		DBDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "tandem_db_duration_seconds",
+			Help:    "Duration of realtime persistence DB operations.",
+			Buckets: prometheus.DefBuckets,
+		}),
 	}
 	if reg != nil {
 		reg.MustRegister(
@@ -86,7 +91,9 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			m.SlowClientDisconnects,
 			m.RedisPublishDuration,
 			m.RedisReconnects,
+			m.RedisErrors,
 			m.RedisMessagesReceived,
+			m.DBDuration,
 		)
 	}
 	return m

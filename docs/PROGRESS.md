@@ -4,16 +4,16 @@
 
 - [x] **Phase 0**: Repo setup, spec, service scaffolds, Docker Compose, Makefile, linters, CI
 - [x] **Phase 1**: Database schema, migrations, sqlc, and Go API foundation
-- [ ] **Phase 2**: Auth (argon2id, JWT + rotating refresh cookies, WS ticket) and workspaces/invites/RBAC
-- [ ] **Phase 3**: Documents CRUD, nested pages, trash/restore, favorites, share links
-- [ ] **Phase 4**: Realtime collaboration (Go y-websocket opaque relay, presence/cursors, offline IndexedDB)
-- [ ] **Phase 5**: BlockNote doc editor integration and per-user undo/redo
-- [ ] **Phase 6**: Kanban board in Yjs with dnd-kit, fractional indexing, filters, card drawer
-- [ ] **Phase 7**: Compactor worker (snapshots, `search_text` extraction) and Redis horizontal scaling (3 replicas + nginx)
-- [ ] **Phase 8**: Version history (auto + manual, preview, transactional restore)
-- [ ] **Phase 9**: Comments (anchored threads, replies, resolve, @mentions), notifications (SSE), activity feed
-- [ ] **Phase 10**: Full-text search (Ctrl/Cmd+K), export (Markdown/CSV), polish (light/dark, skeletons, empty states)
-- [ ] **Phase 11**: Security hardening, observability (Prometheus/Grafana), resilience, benchmarks, e2e tests
+- [x] **Phase 2**: Next.js app shell, auth cookies, CSRF, onboarding, sidebar tree, settings, trash
+- [x] **Phase 3**: Go realtime WebSocket relay (`y-websocket` opaque framing, room manager, heartbeat, 1012)
+- [x] **Phase 4**: Collaborative BlockNote doc editor, presence, cursors, offline IndexedDB, undo/redo
+- [x] **Phase 5**: Collaborative kanban board (`Y.Map` + `fractional-indexing` + `dnd-kit`, drawer, filters)
+- [x] **Phase 6**: Horizontal scaling (Redis pub/sub, 3 API replicas behind nginx, draining)
+- [x] **Phase 7**: Compactor worker (advisory locks, snapshots, `search_text`), FTS API, Cmd+K palette, versions
+- [x] **Phase 8**: Comments (`@mentions`, live SSE), notifications SSE, batched activity, sharing, exports
+- [x] **Phase 9**: Prometheus/Grafana observability, structured logging, security headers, FD limits, doc-deleted UX
+- [x] **Phase 10**: Playwright e2e suite & benchmark harness (honest pending results doc)
+- [x] **Phase 11**: CI/CD workflows (GHCR + VPS/Caddy), seed script, deployment guide, portfolio README
 
 ---
 
@@ -345,3 +345,19 @@ flowchart LR
 ### Verification Notes
 
 - Pending (Docker stopped per earlier instruction): running `make e2e` and the 4 `make bench-*` commands to record real measured numbers into `bench/RESULTS.md`.
+
+---
+
+## Phase 11 (CI/CD, Deployment & README) Details
+
+### What Was Built
+
+- **CI (`.github/workflows/ci.yml`)**: Go `test -race` (with Postgres 16 + Redis 7 services) & `golangci-lint`, web lint/typecheck/unit tests/build, compactor lint/typecheck/build/unit tests, and full Playwright E2E against `docker compose up` with dependency caching.
+- **CD (`.github/workflows/cd.yml`, `infra/docker-compose.prod.yml`, `infra/caddy/Caddyfile`, `docs/DEPLOY.md`)**: On `v*` tags, builds & pushes `api`, `compactor`, `web` images to GHCR and deploys via SSH to a single VPS using Caddy for automatic HTTPS.
+- **Seed script (`scripts/seed.mjs`)**: Creates demo login (`demo@tandem.dev` / `tandem-demo-123`), demo workspace (`Tandem Demo`), nested docs, and a sample kanban board.
+- **Portfolio README (`README.md`)**: Overview, feature list, Mermaid architecture diagram, opaque-relay design explanation, offline merge & horizontal scaling walkthroughs, benchmark results table synced honestly from `bench/RESULTS.md`, 3-command local setup, tech stack, and screenshot/GIF placeholders.
+
+### Final Verification Status
+
+- Local (no Docker): `apps/web` (`node --test` 4/4, `typecheck`, `lint`, `next build` all passed), `services/compactor` (`typecheck`, `build`, `lint`, `node --test` 2/2 all passed), `bench/*.mjs` and `scripts/seed.mjs` (`node --check` passed).
+- Pending live run (Docker kept stopped per earlier request): `make up`, Go integration tests (`go test -race`), `golangci-lint`, Prometheus/Grafana scrape verification, `make e2e`, and `make bench-*` (to populate real numbers in `bench/RESULTS.md` and `README.md`).

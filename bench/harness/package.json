@@ -1,0 +1,14 @@
+{
+  "name": "@tandem/bench-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test realtime.test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "y-websocket": "^2.1.0",
+    "yjs": "^13.6.20"
+  }
+}

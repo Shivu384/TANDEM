@@ -13,14 +13,17 @@ import (
 	"github.com/Shivu384/TANDEM/services/api/internal/httpx"
 	mw "github.com/Shivu384/TANDEM/services/api/internal/middleware"
 	"github.com/Shivu384/TANDEM/services/api/internal/rbac"
+	"github.com/Shivu384/TANDEM/services/api/internal/realtime"
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 )
 
-// Server wires HTTP routes to database, Redis, auth, and RBAC dependencies.
+// Server wires HTTP routes to database, Redis, auth, RBAC, and realtime dependencies.
 type Server struct {
 	cfg     *config.Config
 	logger  *slog.Logger
@@ -29,10 +32,17 @@ type Server struct {
 	redis   *redis.Client
 	authRdb *auth.RedisStore
 	tokens  *auth.TokenManager
+	hub     *realtime.Hub
+	reg     *prometheus.Registry
 }
 
 // New constructs a Server instance.
 func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool, rdb *redis.Client) *Server {
+	return NewWithOptions(cfg, logger, pool, rdb, realtime.DefaultOptions())
+}
+
+// NewWithOptions constructs a Server instance with custom realtime hub options.
+func NewWithOptions(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool, rdb *redis.Client, wsOpts realtime.Options) *Server {
 	var q *db.Queries
 	if pool != nil {
 		q = db.New(pool)
@@ -40,6 +50,12 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool, rdb *redis
 	var authRdb *auth.RedisStore
 	if rdb != nil {
 		authRdb = auth.NewRedisStore(rdb)
+	}
+	reg := prometheus.NewRegistry()
+	metrics := realtime.NewMetrics(reg)
+	var store realtime.DocStore
+	if q != nil {
+		store = q
 	}
 	return &Server{
 		cfg:     cfg,
@@ -49,7 +65,14 @@ func New(cfg *config.Config, logger *slog.Logger, pool *pgxpool.Pool, rdb *redis
 		redis:   rdb,
 		authRdb: authRdb,
 		tokens:  auth.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL),
+		hub:     realtime.NewHub(store, logger, metrics, wsOpts),
+		reg:     reg,
 	}
+}
+
+// Hub returns the realtime WebSocket hub for graceful shutdown and inspection.
+func (s *Server) Hub() *realtime.Hub {
+	return s.hub
 }
 
 // Router returns the configured chi HTTP handler.
@@ -78,6 +101,8 @@ func (s *Server) Router() http.Handler {
 
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
+	r.Handle("/metrics", promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{}))
+	r.Get("/ws/docs/{docID}", s.handleWSDoc)
 
 	r.Route("/api/v1", func(api chi.Router) {
 		// Auth endpoints

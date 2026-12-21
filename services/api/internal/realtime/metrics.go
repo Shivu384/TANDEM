@@ -1,0 +1,68 @@
+package realtime
+
+import "github.com/prometheus/client_golang/prometheus"
+
+// Metrics holds Prometheus metrics for the realtime WebSocket server.
+type Metrics struct {
+	ActiveConnections          prometheus.Gauge
+	ActiveRooms                prometheus.Gauge
+	MessagesIn                 *prometheus.CounterVec
+	MessagesOut                *prometheus.CounterVec
+	BroadcastDuration          prometheus.Histogram
+	DroppedUnauthorizedUpdates prometheus.Counter
+	RateLimitedMessages        prometheus.Counter
+	SlowClientDisconnects      prometheus.Counter
+}
+
+// NewMetrics constructs and registers realtime metrics on the provided registerer.
+// If reg is nil, prometheus.DefaultRegisterer is used.
+func NewMetrics(reg prometheus.Registerer) *Metrics {
+	m := &Metrics{
+		ActiveConnections: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "tandem_ws_active_connections",
+			Help: "Current number of active WebSocket connections.",
+		}),
+		ActiveRooms: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "tandem_ws_active_rooms",
+			Help: "Current number of active document rooms.",
+		}),
+		MessagesIn: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tandem_ws_messages_in_total",
+			Help: "Total inbound WebSocket messages by type.",
+		}, []string{"type"}),
+		MessagesOut: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "tandem_ws_messages_out_total",
+			Help: "Total outbound WebSocket messages by type.",
+		}, []string{"type"}),
+		BroadcastDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "tandem_ws_broadcast_duration_seconds",
+			Help:    "Duration of broadcasting a message to a local room.",
+			Buckets: prometheus.DefBuckets,
+		}),
+		DroppedUnauthorizedUpdates: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "tandem_ws_dropped_unauthorized_updates_total",
+			Help: "Total document updates dropped due to insufficient role.",
+		}),
+		RateLimitedMessages: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "tandem_ws_rate_limited_messages_total",
+			Help: "Total inbound WebSocket messages dropped by per-connection rate limit.",
+		}),
+		SlowClientDisconnects: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "tandem_ws_slow_client_disconnects_total",
+			Help: "Total slow WebSocket clients disconnected due to full send buffer.",
+		}),
+	}
+	if reg != nil {
+		reg.MustRegister(
+			m.ActiveConnections,
+			m.ActiveRooms,
+			m.MessagesIn,
+			m.MessagesOut,
+			m.BroadcastDuration,
+			m.DroppedUnauthorizedUpdates,
+			m.RateLimitedMessages,
+			m.SlowClientDisconnects,
+		)
+	}
+	return m
+}

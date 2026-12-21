@@ -86,6 +86,9 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// Drain WebSocket connections with close code 1012 so clients reconnect to another instance.
+	srvImpl.Hub().Shutdown(shutdownCtx)
+
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("api_shutdown_failed", "error", err)
 		os.Exit(1)

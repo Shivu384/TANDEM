@@ -107,3 +107,48 @@ make lint
 ### Known Issues
 
 - None. (`go test -race` requires `CGO_ENABLED=1` and a C compiler, so local Docker runs on Alpine omit `-race`; GitHub Actions runs on `ubuntu-latest` with `-race` enabled.)
+
+---
+
+## Phase 4 (Collaborative Document Editor) Details
+
+### What Was Built
+
+- **WebSocket ticket client & deterministic colors**:
+  - Added `WS_BASE_URL` and `api.ws.issueTicket(docId?)` in `apps/web/src/lib/api.ts`.
+  - Added deterministic FNV-1a cursor/avatar color hashing in `apps/web/src/lib/collab-colors.ts`.
+- **Collab provider & offline persistence (`apps/web/src/hooks/use-doc-collab.ts`)**:
+  - Creates a per-document `Y.Doc`, `IndexeddbPersistence` (`tandem-doc-${docId}`) for offline edits, and `y-websocket` `WebsocketProvider` (`connect: false`).
+  - Fetches a fresh single-use `/api/v1/ws-ticket` before every connect and reconnect, with exponential backoff + jitter (`500ms` base, `30s` cap) and browser `online`/`offline` listeners.
+  - Guards against `y-websocket`'s internal reconnect loop so a consumed ticket is never reused.
+  - Publishes awareness state (`{ user: { id, name, color }, typing: { active, at } }`) and sweeps stale typing indicators.
+- **BlockNote collaborative editor (`apps/web/src/components/editor/collaborative-doc-editor.tsx`)**:
+  - Dynamically loaded (`ssr: false`) using `@blocknote/shadcn` (`BlockNoteView`), `@blocknote/react` (`useCreateBlockNote`), and `@blocknote/core/yjs` (`withCollaboration`), keeping BlockNote's default slash menu, drag handles, markdown shortcuts, image/link blocks, and code blocks.
+  - Live cursors with `showCursorLabels: "always"` and theme synced with `next-themes` (`light`/`dark`).
+  - Read-only mode (`editable={false}`) with a clear role banner for `viewer` and `commenter`.
+  - Per-user undo/redo via BlockNote's built-in Yjs `UndoManager` (`yUndo`), with keyboard shortcuts (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`) and subtle toolbar buttons.
+- **Top bar presence & connection badge (`apps/web/src/components/collab/collab-context.tsx`, `apps/web/src/components/app-shell/top-bar.tsx`)**:
+  - Overlapping colored collaborator avatars with tooltips (name, `(you)`, `typing…`) and subtle remote typing indicator.
+  - Connection badge showing `Connected`, `Syncing`, or `Offline (edits saved locally)`.
+
+### Opaque-Relay Design (Go WebSocket Server)
+
+The Go server (`services/api/internal/realtime/`) speaks the `y-websocket` binary protocol without ever decoding Yjs CRDT document contents:
+
+1. Outer varuint frames distinguish `0 = sync` (`0 = step1`, `1 = step2`, `2 = update`) from `1 = awareness`.
+2. On connect, the server sends `(a)` `sync step2` with the latest `doc_snapshots` bytes (or empty Yjs update `[0x00, 0x00]`) followed by each pending `doc_updates` row as `sync update`, then `(b)` `sync step1` with an empty state vector `[0x00]` so the client replies with `step2` containing any offline edits.
+3. Incoming `step2`/`update` payloads (excluding the 2-byte empty sentinel) are role-checked (`viewer`/`commenter` dropped, logged, and counted in `tandem_ws_dropped_unauthorized_updates_total`), appended as opaque bytes to `doc_updates`, and broadcast to all other clients in the room.
+4. Awareness updates are only parsed enough to track `clientID -> clock` per connection; raw awareness bytes are relayed without persistence, and on disconnect the server broadcasts a removal (`state = "null"`, `clock + 1`).
+
+### Verification Results
+
+- `apps/web`: `npm run typecheck` — passed (0 errors).
+- `apps/web`: `npm run lint` — passed (0 errors/warnings).
+- `apps/web`: `npm run build` — passed cleanly (`8/8` static pages, `/w/[workspaceId]/d/[docId]` 50.5 kB).
+- **Pending (Docker stopped per request)**: Live two-window browser verification against running backend + Go unit/integration tests + `bench/harness` real-Yjs suite.
+
+### Known Issues / Next Step to Verify
+
+- Start the stack with `REDIS_PORT=6380 make up` (if host port `6379` is occupied) and run:
+  1. Go tests (`services/api`) and `bench/harness` (`npm test`).
+  2. Two browser windows (two different users) on the same doc: verify live typing, cursors with name labels, presence avatars + typing indicator, offline edit + reconnect convergence, read-only banner for viewer/commenter, and per-user undo/redo.

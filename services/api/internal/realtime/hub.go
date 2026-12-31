@@ -167,9 +167,15 @@ func (h *Hub) CloseRoom(docID uuid.UUID, code websocket.StatusCode, reason strin
 	r.mu.RUnlock()
 	h.mu.RUnlock()
 
+	var wg sync.WaitGroup
 	for _, c := range clients {
-		c.close(code, reason)
+		wg.Add(1)
+		go func(c *client) {
+			defer wg.Done()
+			c.close(code, reason)
+		}(c)
 	}
+	wg.Wait()
 }
 
 // ActiveRooms returns the number of active rooms.
@@ -591,7 +597,7 @@ func (c *client) handleSync(ctx context.Context, parsed ParsedMessage) {
 
 // Shutdown drains all connected clients with WebSocket close code 1012 (Service Restart)
 // and closes Redis subscriptions so clients automatically reconnect to another instance.
-func (h *Hub) Shutdown(_ context.Context) {
+func (h *Hub) Shutdown(ctx context.Context) {
 	if h.bus != nil {
 		h.bus.Close()
 	}
@@ -606,7 +612,23 @@ func (h *Hub) Shutdown(_ context.Context) {
 	}
 	h.mu.RUnlock()
 
+	var wg sync.WaitGroup
 	for _, c := range clients {
-		c.close(websocket.StatusServiceRestart, "server restarting")
+		wg.Add(1)
+		go func(c *client) {
+			defer wg.Done()
+			c.close(websocket.StatusServiceRestart, "server restarting")
+		}(c)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }

@@ -189,6 +189,9 @@ func TestPhase8CommentsNotificationsActivityAndSharing(t *testing.T) {
 		t.Fatalf("read-all failed: %d", resp.StatusCode)
 	}
 	resp, raw = owner.do(http.MethodGet, "/api/v1/notifications", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list notifications failed: %d %s", resp.StatusCode, raw)
+	}
 	unread := mustDecode[struct {
 		UnreadCount int64 `json:"unread_count"`
 	}](t, raw).UnreadCount

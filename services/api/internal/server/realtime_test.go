@@ -262,6 +262,9 @@ func TestGracefulShutdownCloseCode1012(t *testing.T) {
 		t.Fatalf("signup failed: %d %s", resp.StatusCode, raw)
 	}
 	resp, raw = owner.do(http.MethodPost, "/api/v1/workspaces", map[string]string{"name": "Drain WS"}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create workspace failed: %d %s", resp.StatusCode, raw)
+	}
 	wsID := mustDecode[struct {
 		Workspace struct {
 			ID uuid.UUID `json:"id"`
@@ -270,12 +273,18 @@ func TestGracefulShutdownCloseCode1012(t *testing.T) {
 	resp, raw = owner.do(http.MethodPost, "/api/v1/workspaces/"+wsID.String()+"/documents", map[string]string{
 		"type": "doc", "title": "Drain Doc",
 	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create doc failed: %d %s", resp.StatusCode, raw)
+	}
 	docID := mustDecode[struct {
 		Document struct {
 			ID uuid.UUID `json:"id"`
 		} `json:"document"`
 	}](t, raw).Document.ID
 	resp, raw = owner.do(http.MethodPost, "/api/v1/ws-ticket", map[string]string{"doc_id": docID.String()}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ws-ticket failed: %d %s", resp.StatusCode, raw)
+	}
 	ticket := mustDecode[struct {
 		Ticket string `json:"ticket"`
 	}](t, raw).Ticket
@@ -289,12 +298,17 @@ func TestGracefulShutdownCloseCode1012(t *testing.T) {
 	_, _, _ = conn.Read(ctx) // step2
 	_, _, _ = conn.Read(ctx) // step1
 
-	// Trigger graceful shutdown
-	srv.Hub().Shutdown(ctx)
+	// Trigger graceful shutdown concurrently so the client can read the 1012 close frame and complete the handshake.
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		srv.Hub().Shutdown(ctx)
+	}()
 
 	_, _, readErr := conn.Read(ctx)
 	status := websocket.CloseStatus(readErr)
 	if status != websocket.StatusServiceRestart {
 		t.Fatalf("expected close code 1012 (StatusServiceRestart), got %d (err=%v)", status, readErr)
 	}
+	<-shutdownDone
 }

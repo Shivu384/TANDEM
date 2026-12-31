@@ -59,7 +59,8 @@ async function runSession(client, wsId, sessionIdx) {
     title: `Bench Session ${sessionIdx}`,
   });
   const docId = document.id;
-  const ticket = async () => (await client.req("POST", "/api/v1/ws-ticket", { doc_id: docId })).ticket;
+  const ticket = async () =>
+    (await client.req("POST", "/api/v1/ws-ticket", { doc_id: docId })).ticket;
 
   const expectedOps = new Set();
   const bots = [];

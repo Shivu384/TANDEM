@@ -30,6 +30,9 @@ func TestSearchAndVersionsIntegration(t *testing.T) {
 	}
 
 	resp, raw = owner.do(http.MethodPost, "/api/v1/workspaces", map[string]string{"name": "SV WS"}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create workspace failed: %d %s", resp.StatusCode, raw)
+	}
 	wsID := mustDecode[struct {
 		Workspace struct {
 			ID uuid.UUID `json:"id"`
@@ -39,6 +42,9 @@ func TestSearchAndVersionsIntegration(t *testing.T) {
 	resp, raw = owner.do(http.MethodPost, "/api/v1/workspaces/"+wsID.String()+"/documents", map[string]string{
 		"type": "doc", "title": "Architecture Blueprint",
 	}, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create doc failed: %d %s", resp.StatusCode, raw)
+	}
 	docID := mustDecode[struct {
 		Document struct {
 			ID uuid.UUID `json:"id"`

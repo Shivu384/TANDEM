@@ -115,40 +115,43 @@ async function main() {
   let failoverRecoveryMs = null;
 
   if (KILL_REPLICA) {
-    setTimeout(async () => {
-      try {
-        const killStart = Date.now();
-        const ids = execFileSync("docker", [
-          "compose",
-          "-f",
-          "infra/docker-compose.yml",
-          "ps",
-          "-q",
-          "api",
-        ])
-          .toString()
-          .trim()
-          .split("\n")
-          .filter(Boolean);
-        if (ids.length >= 2) {
-          execFileSync("docker", ["kill", ids[0]]);
-        }
-        // Reconnect dropped clients with fresh single-use tickets
-        for (const conn of connections) {
-          if (!conn.provider.wsconnected) {
-            conn.provider.params = { ticket: await getTicket(conn.docId) };
-            conn.provider.connect();
+    setTimeout(
+      async () => {
+        try {
+          const killStart = Date.now();
+          const ids = execFileSync("docker", [
+            "compose",
+            "-f",
+            "infra/docker-compose.yml",
+            "ps",
+            "-q",
+            "api",
+          ])
+            .toString()
+            .trim()
+            .split("\n")
+            .filter(Boolean);
+          if (ids.length >= 2) {
+            execFileSync("docker", ["kill", ids[0]]);
           }
+          // Reconnect dropped clients with fresh single-use tickets
+          for (const conn of connections) {
+            if (!conn.provider.wsconnected) {
+              conn.provider.params = { ticket: await getTicket(conn.docId) };
+              conn.provider.connect();
+            }
+          }
+          while (connections.some((c) => !c.provider.synced) && Date.now() - killStart < 60_000) {
+            await sleep(100);
+          }
+          failoverRecoveryMs = Date.now() - killStart;
+        } catch (err) {
+          console.error("failover error:", err);
+          errors++;
         }
-        while (connections.some((c) => !c.provider.synced) && Date.now() - killStart < 60_000) {
-          await sleep(100);
-        }
-        failoverRecoveryMs = Date.now() - killStart;
-      } catch (err) {
-        console.error("failover error:", err);
-        errors++;
-      }
-    }, Math.min(30_000, DURATION_MS / 2));
+      },
+      Math.min(30_000, DURATION_MS / 2),
+    );
   }
 
   let seq = 0;

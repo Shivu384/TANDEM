@@ -27,14 +27,14 @@ import (
 
 // Server wires HTTP routes to database, Redis, auth, RBAC, and realtime dependencies.
 type Server struct {
-	cfg      *config.Config
-	logger   *slog.Logger
-	pool     *pgxpool.Pool
-	queries  *db.Queries
-	redis    *redis.Client
-	authRdb  *auth.RedisStore
-	tokens   *auth.TokenManager
-	hub      *realtime.Hub
+	cfg          *config.Config
+	logger       *slog.Logger
+	pool         *pgxpool.Pool
+	queries      *db.Queries
+	redis        *redis.Client
+	authRdb      *auth.RedisStore
+	tokens       *auth.TokenManager
+	hub          *realtime.Hub
 	reg          *prometheus.Registry
 	httpRequests *prometheus.CounterVec
 	httpDuration *prometheus.HistogramVec

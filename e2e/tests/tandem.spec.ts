@@ -62,7 +62,7 @@ test.describe("Tandem E2E Collaboration Suite", () => {
         await ownerPage.getByRole("combobox", { name: "Role" }).click();
         await ownerPage.getByRole("option", { name: role }).click();
         await ownerPage.getByRole("button", { name: "Send invite" }).click();
-        const urlInput = ownerPage.locator('input[readonly]').first();
+        const urlInput = ownerPage.locator("input[readonly]").first();
         await expect(urlInput).toBeVisible();
         const inviteUrl = await urlInput.inputValue();
         await acceptInviteViaPage(ctx, inviteUrl);

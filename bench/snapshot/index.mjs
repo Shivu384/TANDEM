@@ -111,7 +111,11 @@ async function main() {
   }
 
   // Trigger a single compaction run directly
-  spawnSync("node", ["-e", `
+  spawnSync(
+    "node",
+    [
+      "-e",
+      `
     import("./services/compactor/dist/compact.js").then(async ({ compactDocument }) => {
       const pg = (await import("./services/compactor/node_modules/pg/lib/index.js")).default;
       const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL ?? "postgres://tandem:tandem_dev_password@localhost:5432/tandem?sslmode=disable" });
@@ -120,7 +124,10 @@ async function main() {
       c.release();
       await pool.end();
     });
-  `], { stdio: "inherit" });
+  `,
+    ],
+    { stdio: "inherit" },
+  );
 
   const after = [];
   for (let t = 0; t < TRIALS; t++) {

@@ -7,8 +7,10 @@ import (
 
 func TestTokenBucket(t *testing.T) {
 	tb := NewTokenBucket(3, 10)
-	if !tb.Allow() || !tb.Allow() || !tb.Allow() {
-		t.Fatal("expected initial burst of 3 tokens to succeed")
+	for i := 0; i < 3; i++ {
+		if !tb.Allow() {
+			t.Fatalf("expected token %d of initial burst to succeed", i+1)
+		}
 	}
 	if tb.Allow() {
 		t.Fatal("expected 4th immediate call to be rate limited")

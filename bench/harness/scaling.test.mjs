@@ -77,13 +77,32 @@ test(
 
     const docs = Array.from({ length: 6 }, () => new Y.Doc());
     const providers = [];
+    let destroying = false;
     for (const d of docs) {
       const p = new WebsocketProvider(`${WS_URL}/ws/docs`, document.id, d, {
         WebSocketPolyfill: WebSocket,
         params: { ticket: await ticket() },
         disableBc: true,
-        connect: true,
+        connect: false,
       });
+      let reconnecting = false;
+      p.on("status", ({ status }) => {
+        if (status !== "disconnected" || destroying || reconnecting) return;
+        // Stop stale-ticket retries and reconnect with a fresh single-use ticket.
+        p.shouldConnect = false;
+        reconnecting = true;
+        setTimeout(async () => {
+          try {
+            if (destroying) return;
+            p.params = { ticket: await ticket() };
+            p.shouldConnect = true;
+            p.connect();
+          } finally {
+            reconnecting = false;
+          }
+        }, 150);
+      });
+      p.connect();
       providers.push(p);
     }
 
@@ -117,15 +136,10 @@ test(
       assert.ok(containers.length >= 2, `expected >= 2 api replicas, got ${containers.length}`);
       execFileSync("docker", ["kill", containers[0]]);
 
-      // Reconnect any disconnected clients with fresh tickets
-      for (const p of providers) {
-        if (!p.wsconnected) {
-          p.params = { ticket: await ticket() };
-          p.connect();
-        }
-      }
+      // Give nginx time to close proxied sockets to the killed replica, then ensure all reconnected & synced.
+      await new Promise((r) => setTimeout(r, 1500));
       await waitFor(
-        () => providers.every((p) => p.synced),
+        () => providers.every((p) => p.wsconnected && p.synced),
         15_000,
         "reconnected after replica kill",
       );
@@ -137,6 +151,7 @@ test(
         "afterKill converged",
       );
     } finally {
+      destroying = true;
       providers.forEach((p) => p.destroy());
       docs.forEach((d) => d.destroy());
     }

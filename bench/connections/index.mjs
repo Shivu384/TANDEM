@@ -77,6 +77,7 @@ async function main() {
 
   const latencies = [];
   let errors = 0;
+  let destroying = false;
   const sentOps = new Set();
   const connections = [];
 
@@ -89,11 +90,30 @@ async function main() {
           WebSocketPolyfill: WebSocket,
           params: { ticket },
           disableBc: true,
-          connect: true,
+          connect: false,
+        });
+        let reconnecting = false;
+        provider.on("status", ({ status }) => {
+          if (status !== "disconnected" || destroying || reconnecting) return;
+          provider.shouldConnect = false;
+          reconnecting = true;
+          setTimeout(async () => {
+            try {
+              if (destroying) return;
+              provider.params = { ticket: await getTicket(docId) };
+              provider.shouldConnect = true;
+              provider.connect();
+            } catch {
+              errors++;
+            } finally {
+              reconnecting = false;
+            }
+          }, 150);
         });
         provider.on("connection-error", () => {
           errors++;
         });
+        provider.connect();
         ydoc.getMap("pings").observe((event) => {
           const now = Date.now();
           event.keysChanged.forEach((key) => {
@@ -134,14 +154,12 @@ async function main() {
           if (ids.length >= 2) {
             execFileSync("docker", ["kill", ids[0]]);
           }
-          // Reconnect dropped clients with fresh single-use tickets
-          for (const conn of connections) {
-            if (!conn.provider.wsconnected) {
-              conn.provider.params = { ticket: await getTicket(conn.docId) };
-              conn.provider.connect();
-            }
-          }
-          while (connections.some((c) => !c.provider.synced) && Date.now() - killStart < 60_000) {
+          // Give nginx time to close proxied sockets to the killed replica so status listeners trigger.
+          await sleep(1500);
+          while (
+            connections.some((c) => !c.provider.wsconnected || !c.provider.synced) &&
+            Date.now() - killStart < 60_000
+          ) {
             await sleep(100);
           }
           failoverRecoveryMs = Date.now() - killStart;
@@ -198,6 +216,7 @@ async function main() {
     }),
   );
 
+  destroying = true;
   for (const conn of connections) {
     conn.provider.destroy();
     conn.ydoc.destroy();
